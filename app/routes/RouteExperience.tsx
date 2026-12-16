@@ -30,6 +30,7 @@ export default function RouteExperience({ centre, routeId, routeSlug, initialDri
   const [livePosition, setLivePosition] = useState<[number, number] | null>(null);
   const [liveTrack, setLiveTrack] = useState<[number, number][]>([]);
   const [tracking, setTracking] = useState(false);
+  const [checkAttempt, setCheckAttempt] = useState(0);
   const copy = useSiteCopy();
 
   useEffect(() => {
@@ -64,7 +65,7 @@ export default function RouteExperience({ centre, routeId, routeSlug, initialDri
     sync();
     window.addEventListener("routepilot-auth-change", sync);
     return () => { cancelled = true; generation++; clearTimeout(expiryTimer); window.removeEventListener("routepilot-auth-change", sync); };
-  }, [centre, routeSlug, initialDriving]);
+  }, [centre, routeSlug, initialDriving, checkAttempt]);
 
   const displayCentre = useMemo(() => localizeCentre(activeCentre, locale), [activeCentre, locale]);
   const navigationLinks = useMemo(() => accessMode === "full" && driving?.valid
@@ -98,11 +99,17 @@ export default function RouteExperience({ centre, routeId, routeSlug, initialDri
       <div><span>{nl ? "OEFENROUTE" : "PRACTICE ROUTE"}</span><strong className="route-mode-text">{accessMode === "full" && driving?.valid ? (nl ? "1 oefenroute" : "1 practice route") : (nl ? "Routeoverzicht" : "Route preview")}</strong><small>{accessMode === "full" ? `${activeCentre.routePoints.length} ${nl ? "routepunten" : "route points"}` : (nl ? "Toegang vereist" : "Route access required")}</small></div>
       <div><span>{nl ? "PRAKTIJKMODUS" : "PRACTICE MODE"}</span><strong className="route-mode-text">{tracking ? "Live GPS" : (nl ? "Voorbereiden" : "Preparation")}</strong><small>{nl ? "Veilig geparkeerd instellen" : "Set up while safely parked"}</small></div>
     </div>
+    {driving?.valid && Boolean(driving.durationWarnings?.length) && <p className="navigation-duration-note" role="status">{nl
+      ? "De huidige rijtijd wijkt af van het doel van 23–27 minuten. De wegen zijn opnieuw gecontroleerd. Google Maps kan een andere rijtijd tonen."
+      : "The current driving estimate is outside the 23–27 minute target. The roads have been rechecked. Google Maps may show a different driving time."}</p>}
     <div id="google-maps">
       <GoogleMapsLinks key={routeSlug} routeLabel={routeLabel} links={navigationLinks} />
-      {accessMode === "full" && !navigationLinks && <p role="status">{nl
-        ? "Navigatie is beschikbaar na een geslaagde routecontrole met volledige coördinaten."
-        : "Navigation is available after the route passes its check with complete coordinates."}</p>}
+      {accessMode === "full" && !navigationLinks && <div className="navigation-check-message" role="status">
+        <p>{driving?.issues.some(issue => ["ROUTING_UNAVAILABLE", "ROUTING_NOT_CONFIGURED"].includes(issue))
+          ? (nl ? "De kaartdienst kan deze route nu niet controleren. Probeer het opnieuw." : "The map service could not check this route right now. Please retry.")
+          : (nl ? "Deze route heeft een nieuwe wegcontrole nodig voordat je kunt starten." : "This route needs a fresh road check before practice can start.")}</p>
+        <button type="button" onClick={() => setCheckAttempt(attempt => attempt + 1)}>{nl ? "Route opnieuw controleren" : "Retry route check"}</button>
+      </div>}
     </div>
     <details className="route-sequence-panel"><summary><span><span className="small-label">{copy.route.sequence}</span><strong>{nl ? "Bekijk de routevolgorde" : "Explore the route sequence"}</strong></span><span aria-hidden="true">＋</span></summary><p>{routeSequence(displayCentre.routePoints) || copy.route.unlockText}</p></details>
     <div className="route-detail-layout" data-chat-route={routeSlug} data-chat-point={selectedPoint?.id}>

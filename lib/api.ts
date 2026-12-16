@@ -8,7 +8,7 @@ export type ApiRoute = {
   durationMin: number | null;
   sourceLabel?: string | null;
   verificationStatus?: string;
-  driving?: { valid: boolean; issues: string[]; durationSec: number | null; distanceM: number | null; coordinates: [number, number][] };
+  driving?: { valid: boolean; issues: string[]; durationSec: number | null; distanceM: number | null; coordinates: [number, number][]; durationWarnings?: string[] };
   centre: {
     slug: string;
     name: string;

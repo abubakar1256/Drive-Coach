@@ -3,7 +3,7 @@ export const publishedRoutePolicy = {
   verificationStatus: { in: ["VERIFIED", "ROAD_VALIDATED"] },
   reviewedBy: { not: null },
   // Keep legacy route metadata visible for review rather than silently deleting
-  // catalogue entries. Fresh driving checks enforce the complete 23–27m band.
+  // catalogue entries. Published reads recheck roads and report duration changes.
   durationMin: { gte: 23 },
 };
 
