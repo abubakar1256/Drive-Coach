@@ -20,3 +20,25 @@
 .route-navigation { padding: 16px; border: 1px solid #cbded4; border-radius: 16px; background: #f4faf5; }
 .route-navigation-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .route-navigation-actions > a { flex: 1 1 210px; }
+
+.navigation-duration-note, .navigation-check-message {
+  margin: 12px 0;
+  padding: 14px 16px;
+  border: 1px solid #e8d7ab;
+  border-radius: 12px;
+  background: #fff9ec;
+  color: #70531d;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.navigation-check-message p { margin: 0 0 8px; }
+.navigation-check-message button {
+  padding: 8px 12px;
+  border: 1px solid #d8c79e;
+  border-radius: 8px;
+  background: #fff;
+  color: #173e34;
+  font: inherit;
+  cursor: pointer;
+}
+.navigation-check-message button:focus-visible { outline: 3px solid #ff8b24; outline-offset: 2px; }

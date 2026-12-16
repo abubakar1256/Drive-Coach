@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
 import { Coordinate, geometryIssues, durationIssues, loopClosureIssues } from "./route-quality";
+import { publishedDrivingResult } from "./published-driving-result";
 
 type Point = { latitude: number; longitude: number; bearing?: number | null };
 export type DrivingRoute = {
@@ -7,6 +8,7 @@ export type DrivingRoute = {
   distanceM: number | null; coordinates: Coordinate[];
   snappedPoints?: Array<{ latitude: number; longitude: number; name: string; bearing?: number | null }>;
   observedFeatures?: string[];
+  durationWarnings?: string[];
 };
 const invalid = (issue: string): DrivingRoute => ({ valid: false, issues: [issue], durationSec: null, distanceM: null, coordinates: [] });
 
@@ -65,8 +67,9 @@ export class DrivingRouteService {
     } catch { return invalid("ROUTING_UNAVAILABLE"); }
   }
 
-  async requireValid(points: Point[]) {
-    const driving = await this.evaluate(points);
+  async requireValid(points: Point[], reviewedRoute?: Parameters<typeof publishedDrivingResult>[1]) {
+    const evaluated = await this.evaluate(points);
+    const driving = reviewedRoute ? publishedDrivingResult(evaluated, reviewedRoute) : evaluated;
     if (!driving.valid) throw new BadRequestException({ message: `Route needs review: ${driving.issues.join(", ")}. Use a 23–27 minute drive (25 ±2 minutes) without self-crossing, repeated roads or U-turns.`, issues: driving.issues });
     return driving;
   }

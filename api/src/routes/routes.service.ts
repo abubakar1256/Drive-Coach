@@ -5,6 +5,7 @@ import { DrivingRouteService } from "./driving-route.service";
 import { RouteAccessService } from "./route-access.service";
 import { publishedRoutePolicy } from "./published-route-policy";
 import { publicFoundation } from "./official-route-foundation.service";
+import { publishedDrivingResult } from "./published-driving-result";
 
 @Injectable()
 export class RoutesService {
@@ -41,8 +42,8 @@ export class RoutesService {
     if (!route) return null;
     // Check the entire route, but do not leak paid waypoints/geometry through
     // the public preview. Free practice still gets the same quality gate.
-    const driving = await this.driving.evaluate(route.points);
-    return { ...route, foundation: publicFoundation(route.foundation), durationMin: driving.durationSec === null ? null : Math.ceil(driving.durationSec / 60), driving: { valid: driving.valid, issues: driving.issues, durationSec: driving.durationSec, distanceM: driving.distanceM, coordinates: [] }, points: [], access: { premium: false, preview: true, isFree: false, requiresAccess: true } };
+    const driving = publishedDrivingResult(await this.driving.evaluate(route.points), route);
+    return { ...route, foundation: publicFoundation(route.foundation), durationMin: driving.durationSec === null ? null : Math.ceil(driving.durationSec / 60), driving: { valid: driving.valid, issues: driving.issues, durationSec: driving.durationSec, distanceM: driving.distanceM, coordinates: [], ...(driving.durationWarnings ? { durationWarnings: driving.durationWarnings } : {}) }, points: [], access: { premium: false, preview: true, isFree: false, requiresAccess: true } };
   }
 
   async points(slug: string) {
@@ -64,7 +65,7 @@ export class RoutesService {
     });
     if (!route) return null;
     const access = await this.routeAccess.requireAccess(userId, route.id);
-    const driving = await this.driving.evaluate(route.points);
+    const driving = publishedDrivingResult(await this.driving.evaluate(route.points), route);
     if (access.expiresAt && access.expiresAt <= new Date()) throw new ForbiddenException("Route access has expired");
     return { ...route, foundation: publicFoundation(route.foundation), points: access.premium ? route.points : route.points.map(p => ({ ...p, imageUrl: null, videoUrl: null })), durationMin: driving.durationSec === null ? null : Math.ceil(driving.durationSec / 60), driving, access: { premium: access.premium, preview: false, expiresAt: access.expiresAt } };
   }

@@ -4,6 +4,7 @@ import { PrismaService } from "../prisma.service";
 import { CreatePracticeSessionDto, CreateReflectionDto, UpdatePracticeSessionDto, SaveDriveReviewDto } from "./dto/learning.dto";
 import { CreateTrackPointDto } from "./dto/track.dto";
 import { DrivingRouteService } from "../routes/driving-route.service";
+import { publishedDrivingResult } from "../routes/published-driving-result";
 import { RouteAccessService } from "../routes/route-access.service";
 import { snapshotDistance, trackProgress, type PracticeSnapshot } from "./practice-progress";
 import type { Prisma } from "@prisma/client";
@@ -164,7 +165,7 @@ export class LearningService {
   async startSession(userId: string, dto: CreatePracticeSessionDto) {
     const access = await this.routeAccess.requireAccess(userId, dto.routeId);
     const points = await this.prisma.routePoint.findMany({ where: { routeId: dto.routeId }, orderBy: { sequence: "asc" } });
-    const driving = await this.driving.requireValid(points);
+    const driving = await this.driving.requireValid(points, access.route);
     const snapshot = { geometry: driving.coordinates, points: points.map(p => [p.longitude, p.latitude]) as [number,number][], distanceM: snapshotDistance(driving.coordinates), durationSec:driving.durationSec, routeVersion:access.route.version, routeFingerprint:coverageFingerprint({...access.route,points}) };
     if (snapshot.distanceM <= 0) throw new BadRequestException("Driving geometry unavailable");
     const session = await this.prisma.$transaction(async tx => {
@@ -184,7 +185,9 @@ export class LearningService {
     const access=await this.routeAccess.requireAccess(userId,previous.routeId);
     const points=await this.prisma.routePoint.findMany({where:{routeId:previous.routeId},orderBy:{sequence:"asc"}});
     const old=previous.routeSnapshot as any;
-    if(!old||!Array.isArray(old.geometry)||durationIssues(old.durationSec).length||geometryIssues(old.geometry).length||old.routeVersion!==access.route.version||old.routeFingerprint!==coverageFingerprint({...access.route,points}))throw new ConflictException("This saved version needs a fresh check, or predates versioned practice. Open the current route to start a newly checked session; your old report is preserved.");
+    const savedDurationIssues = durationIssues(old?.durationSec);
+    const savedDriving = publishedDrivingResult({ valid: !savedDurationIssues.length, issues: savedDurationIssues, durationSec: old?.durationSec, distanceM: old?.distanceM, coordinates: old?.geometry }, access.route);
+    if(!old||!Array.isArray(old.geometry)||!savedDriving.valid||geometryIssues(old.geometry).length||old.routeVersion!==access.route.version||old.routeFingerprint!==coverageFingerprint({...access.route,points}))throw new ConflictException("This saved version needs a fresh check, or predates versioned practice. Open the current route to start a newly checked session; your old report is preserved.");
     const {coachingReview,...snapshot}=old;
     return this.prisma.$transaction(async tx=>{
       await tx.$executeRawUnsafe("SELECT pg_advisory_xact_lock(hashtext($1))",`practice:${userId}:${previous.routeId}`);
