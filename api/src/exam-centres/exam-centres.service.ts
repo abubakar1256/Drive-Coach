@@ -16,7 +16,7 @@ export function centreRouteCatalog<T extends CatalogCentre>(centre: T, entitleme
     access: { ...entitlement, signedIn },
     premiumInfo: entitlement.premium ? premiumCentreInfo(centre) : null,
     routes: centre.routes.map((route, index) => ({
-      ...route, foundation: publicFoundation(route.foundation), label: `Route ${String.fromCharCode(65 + index)}`,
+      ...route, foundation: publicFoundation(route.foundation), label: index < 4 ? `Route ${"ABCD"[index]}` : `Extra ${index - 3}`,
       needsReview: route.foundationReady === false,
       isFree: Boolean(entitlement.trial?.active && entitlement.trial.routeId === route.id), canAccess: route.foundationReady !== false && (entitlement.premium || Boolean(entitlement.trial?.active && entitlement.trial.routeId === route.id)),
       canStartTrial: route.foundationReady !== false && signedIn && Boolean(entitlement.trial?.available),

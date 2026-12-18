@@ -93,6 +93,19 @@ test('bounded generation saves a private immutable snapshot only, and identical 
  const again=await f.service.generate('a',f.dto);assert.equal(again.id,result.id);assert.equal(f.calls(),2);assert.match(result.label,/not an official/);assert.ok(f.state.audits.every(a=>!JSON.stringify(a).includes('latitude')));
  await assert.rejects(f.service.getRoute('b',result.id),/not found/);
 }));
+test('routing wait reports the latest applicable UTC reset without reserving requests',async()=>withBudget(async()=>{
+ const now=new Date('2026-12-28T23:00:00Z'),hour=3600000;
+ const rows=[{bucket:'day:2026-12-28',reserved:8},{bucket:'month:2026-12',reserved:24}];
+ const service=new PersonalizedPracticeService({
+   preparationGeneration:{findFirst:async()=>({createdAt:new Date(now.getTime()-60000)})},
+   preparationRoutingBudget:{findMany:async()=>rows}
+ });
+ assert.deepEqual(await service.routingWait('a',now),{reason:'cooldown',remainingMs:240000});
+ rows[0].reserved+=8;
+ assert.deepEqual(await service.routingWait('a',now),{reason:'allowance',remainingMs:hour});
+ rows[1].reserved+=8;
+ assert.deepEqual(await service.routingWait('a',now),{reason:'allowance',remainingMs:73*hour});
+}));
 test('budget/cooldown exhaustion and failed validation never publish, fabricate or reset the allowance',async()=>withBudget(async()=>{
  const f=fixture();f.driving.durationSec=500;await assert.rejects(f.service.generate('a',f.dto),/Nothing was fabricated/);assert.ok(f.calls()<=8);assert.equal(f.state.routes.length,0);assert.equal(f.state.requests[0].state,'FAILED');await assert.rejects(f.service.generate('a',f.dto),/already reserved/);await assert.rejects(f.service.generate('a',{...f.dto,requestKey:crypto.randomUUID()}),/five minutes/);
  const g=fixture();g.state.budgets['month:'+new Date().toISOString().slice(0,7)]={reserved:32};await assert.rejects(g.service.generate('a',g.dto),/allowance/);assert.equal(g.calls(),0);assert.equal(g.state.requests.length,0);
@@ -126,12 +139,17 @@ test('real HTTP endpoints enforce JWT, private no-store, account ownership and c
  const {Test}=require('@nestjs/testing'),{JwtModule,JwtService}=require('@nestjs/jwt'),{ValidationPipe,Logger}=require('@nestjs/common');Logger.overrideLogger(false);
  const {PersonalizationController}=require('../dist/src/learning/personalization.controller'),{JwtAuthGuard}=require('../dist/src/auth/auth.guard'),{JWT_ACCESS_SECRET}=require('../dist/src/auth/auth.service'),{PrismaService}=require('../dist/src/prisma.service');
  const f=fixture();f.db.user={findUnique:async()=>({role:'LEARNER'})};
- const module=await Test.createTestingModule({imports:[JwtModule.register({secret:JWT_ACCESS_SECRET})],controllers:[PersonalizationController,PreparationCoverageController],providers:[JwtAuthGuard,{provide:PersonalizedPracticeService,useValue:f.service},{provide:PrismaService,useValue:f.db}]}).compile();
+ const {RouteEService}=require('../dist/src/learning/route-e.service');
+ const module=await Test.createTestingModule({imports:[JwtModule.register({secret:JWT_ACCESS_SECRET})],controllers:[PersonalizationController,PreparationCoverageController],providers:[JwtAuthGuard,{provide:RouteEService,useValue:new RouteEService(f.db,f.access,{},f.service)},{provide:PersonalizedPracticeService,useValue:f.service},{provide:PrismaService,useValue:f.db}]}).compile();
  const app=module.createNestApplication();app.setGlobalPrefix('api/v1');app.useGlobalPipes(new ValidationPipe({whitelist:true,transform:true}));await app.listen(0,'127.0.0.1');
  try{
   const base=(await app.getUrl())+'/api/v1',jwt=new JwtService(),token=(id,role='LEARNER')=>jwt.sign({sub:id,role},{secret:JWT_ACCESS_SECRET,expiresIn:'5m'});
   const req=(path,id,method='GET',body,role='LEARNER')=>fetch(base+path,{method,headers:{...(id?{Authorization:'Bearer '+token(id,role)}:{}),'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
   assert.equal((await req('/me/preparation/towns?q=Leuven',null)).status,401);assert.equal(f.calls(),0);
+  const extra='/me/preparation/centres/alken/route-e';
+  assert.equal((await req(extra,null)).status,401);
+  assert.equal((await req(extra,'a','POST',{ownerId:'b',series:'a'.repeat(64),requestKey:crypto.randomUUID(),parked:true,consent:true})).status,409);
+  assert.equal((await req(extra+'/reflection','a','POST',{ownerId:'a',series:'a'.repeat(64),focus:['fake'],parked:true})).status,400);
   const towns=await req('/me/preparation/towns?q=Leuven','a');assert.equal(towns.status,200);assert.match(towns.headers.get('cache-control'),/private, no-store/);
   const made=await req('/me/preparation/hometown-routes','a','POST',f.dto);assert.equal(made.status,201);const route=await made.json();assert.equal(route.ownerId,'a');
   assert.equal((await req('/me/preparation/hometown-routes/'+route.id,'b')).status,404);

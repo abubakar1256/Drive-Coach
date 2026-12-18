@@ -49,6 +49,40 @@ test('eligible next route opens only its own slug; completion is not claimed bef
   assert.match(prompt(true, true, null), /last published route/);
   assert.doesNotMatch(prompt(true, true, null), /href="\/routes/);
 });
+test('Route D leads to the personal review even if other public routes exist',()=>{
+  const component = load('app/routes/NextRoutePrompt.tsx', {
+    '../../lib/useLocale': {useCurrentLocale: () => 'nl'},
+    '../../lib/route-progression': helpers,
+    'next/link': {__esModule: true, default: props => React.createElement('a', props)},
+  }).default;
+  const html=renderToStaticMarkup(React.createElement(component,{routeLabel:'Route D',centreSlug:'alken',paidCentreAccess:true,completed:true,nextRoute:{slug:'other',label:'Extra 1'}}));
+  assert.match(html,/Route D voltooid/);assert.match(html,/zelfreflectie/);
+  assert.match(html,/href="\/centres\/alken#route-e"/);assert.doesNotMatch(html,/routes\/other/);
+});
+test('Route E shows the review after four completions and only offers generation after saving',()=>{
+  function render({paid=true,complete=true,reviewed=false,latestId=null,configured=true,locale='en',wait=null}={}){
+    let i=0;
+    const state=[{wait,complete,reviewed,latestId,configured,steps:steps.map((s,j)=>({...s,letter:'ABCD'[j],done:complete||j<3,skills:['roundabouts']})),extra:[],focus:['roundabouts'],pointCount:32},'', ['roundabouts'],true,!reviewed,false,0,wait?.remainingMs??0,0];
+    const component=load('app/centres/RouteEPanel.tsx',{
+      react:{...React,useEffect:()=>{},useState:v=>[state[i++]??v,()=>{}],useRef:current=>({current})},
+      '../../lib/clientSession':{},'./route-e.css':{},'../../lib/useLocale':{useCurrentLocale:()=>locale},
+      'next/link':{__esModule:true,default:props=>React.createElement('a',props)}
+    }).default;
+    return renderToStaticMarkup(React.createElement(component,{slug:'alken',paid,checking:false}));
+  }
+  assert.match(render({paid:false}),/Choose Basic/);
+  assert.doesNotMatch(render({complete:false}),/Save reflection|Create Route E/);
+  assert.match(render(),/Save reflection/);assert.doesNotMatch(render(),/Create Route E/);
+  assert.match(render({reviewed:true}),/Create Route E/);
+  const waiting=render({reviewed:true,latestId:'saved',wait:{reason:'cooldown',remainingMs:61000}});
+  assert.match(waiting,/1:01/);
+  assert.match(waiting,/href="\/hometown\/saved"/);
+  assert.match(waiting,/<button class="button" disabled=""/);
+  assert.doesNotMatch(render({reviewed:true}),/<button class="button" disabled/);
+  assert.doesNotMatch(render({reviewed:true,configured:false}),/Create Route E/);
+  const nl=render({reviewed:true,latestId:'saved',locale:'nl'});
+  assert.match(nl,/Andere Route E maken/);assert.match(nl,/\/hometown\/saved/);assert.match(nl,/Rotondes/);
+});
 test('the Google directions action belongs to the selected route', () => {
   const utils = load('lib/route-utils.ts');
   const component = load('app/routes/GoogleMapsLinks.tsx', {'../../lib/useLocale': {useCurrentLocale: () => 'en'}}).default;

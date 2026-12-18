@@ -1,0 +1,32 @@
+.route-e {
+  margin-top: 20px;
+  padding: clamp(20px, 3vw, 38px);
+  border: 1px solid #b7d9ca;
+  border-radius: 24px;
+  background: linear-gradient(120deg, #effaf3, #fff);
+  color: #133e33;
+  scroll-margin-top: 120px;
+}
+.route-e header, .series-focus, .series-parked {display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+.route-e header {justify-content:space-between}
+.route-e header>strong {border-radius:24px; background:#d6f1e1; color:#135d45; padding:10px 16px; font-size:.9rem}
+.route-e h3,.additional-routes {margin:8px 0 0; font-size:clamp(1.45rem, 3vw, 2.2rem); letter-spacing:-.04em}
+.additional-routes {margin:32px 0 18px}
+.route-e p,.route-e small {display:block; line-height:1.6; color:#425e57; max-width:78ch; margin:12px 0}
+.route-e a {font-weight:700; color:#11684f}
+.series-steps {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin:22px 0}
+.series-steps a {background:white; border:1px solid #cee4d9; border-radius:16px; padding:17px; overflow-wrap:anywhere}
+.series-steps a:hover,.series-focus button:hover {border-color:#127459}
+.series-steps small {margin:6px 0 0; font-weight:500}
+.route-e fieldset {min-width:0; margin:24px 0; padding:0; border:0}
+.route-e legend {font-size:1.2rem; font-weight:700}
+.series-focus button {background:white; border:1px solid #bdd8ca; border-radius:22px; color:#174538; padding:11px 16px; font:inherit; cursor:pointer}
+.series-focus button[aria-pressed=true] {background:#10694e; color:white}
+.series-edit {text-decoration:underline; color:#10694e; font:inherit; cursor:pointer; background:none; border:0}
+.series-parked {margin:18px 0; flex-wrap:nowrap}
+.series-parked input {accent-color:#10694e; width:20px; height:20px; flex-shrink:0}
+.route-e button:disabled {opacity:.6; cursor:default}
+.series-wait {margin: 0 0 16px; padding: 14px 18px; background: #e4f3eb; border-radius:14px; font-variant-numeric:tabular-nums}
+.series-wait small {margin:4px 0 0}
+.route-e [role=alert] {color:#9d301a}
+@media(max-width:720px){.series-steps {grid-template-columns:repeat(2,minmax(0,1fr))}.series-focus button {font-size:.9rem}.route-e .button {width:100%}}

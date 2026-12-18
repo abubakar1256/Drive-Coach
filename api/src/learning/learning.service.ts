@@ -188,7 +188,7 @@ export class LearningService {
     const savedDurationIssues = durationIssues(old?.durationSec);
     const savedDriving = publishedDrivingResult({ valid: !savedDurationIssues.length, issues: savedDurationIssues, durationSec: old?.durationSec, distanceM: old?.distanceM, coordinates: old?.geometry }, access.route);
     if(!old||!Array.isArray(old.geometry)||!savedDriving.valid||geometryIssues(old.geometry).length||old.routeVersion!==access.route.version||old.routeFingerprint!==coverageFingerprint({...access.route,points}))throw new ConflictException("This saved version needs a fresh check, or predates versioned practice. Open the current route to start a newly checked session; your old report is preserved.");
-    const {coachingReview,...snapshot}=old;
+    const {coachingReview,seriesReflection,...snapshot}=old;
     return this.prisma.$transaction(async tx=>{
       await tx.$executeRawUnsafe("SELECT pg_advisory_xact_lock(hashtext($1))",`practice:${userId}:${previous.routeId}`);
       if(await tx.practiceSession.findFirst({where:{userId,routeId:previous.routeId,completedAt:null}}))throw new ConflictException("End the active practice for this route before repeating a saved drive");
