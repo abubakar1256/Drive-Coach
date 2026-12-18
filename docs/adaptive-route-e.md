@@ -15,6 +15,8 @@ The server samples two or three verified passages, including candidates that ret
 
 Mapbox must confirm an ordered, connected return drive of 1,380–1,620 seconds. A qualifying route or skill match is not guaranteed. Google Maps can recalculate connecting roads. Private drives share the existing hometown GPS, history, access expiry, delete controls and 30-day recheck policy. Route E shares the configured daily/monthly private routing limits, five-minute cooldown and eight-request reservation. There is no new subscription, migration or automatic provider call on page load.
 
+The centre page shows a countdown for the personal cooldown or a local reset time for a shared limit. Learners can still open their last saved Route E during the wait.
+
 ## Local verification
 
 Build the API first. Run `node --test api/test/route-e.test.cjs api/test/personalized-practice.test.cjs tests/route-progression.test.cjs`. For the database exercise, provide a migrated, disposable PostgreSQL database named `route_e_test` on 127.0.0.1 in `ROUTE_E_TEST_URL` and run `node api/scripts/check-route-e.cjs`. It creates synthetic users, plans, completion records and centre data, uses simulated Directions responses and exercises the real database reservation counters. Use a dedicated test database. Live Directions and an actual drive require separate verification.

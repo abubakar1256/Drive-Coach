@@ -60,9 +60,9 @@ test('Route D leads to the personal review even if other public routes exist',()
   assert.match(html,/href="\/centres\/alken#route-e"/);assert.doesNotMatch(html,/routes\/other/);
 });
 test('Route E shows the review after four completions and only offers generation after saving',()=>{
-  function render({paid=true,complete=true,reviewed=false,latestId=null,configured=true,locale='en'}={}){
+  function render({paid=true,complete=true,reviewed=false,latestId=null,configured=true,locale='en',wait=null}={}){
     let i=0;
-    const state=[{complete,reviewed,latestId,configured,steps:steps.map((s,j)=>({...s,letter:'ABCD'[j],done:complete||j<3,skills:['roundabouts']})),extra:[],focus:['roundabouts'],pointCount:32},'', ['roundabouts'],false,!reviewed];
+    const state=[{wait,complete,reviewed,latestId,configured,steps:steps.map((s,j)=>({...s,letter:'ABCD'[j],done:complete||j<3,skills:['roundabouts']})),extra:[],focus:['roundabouts'],pointCount:32},'', ['roundabouts'],true,!reviewed,false,0,wait?.remainingMs??0,0];
     const component=load('app/centres/RouteEPanel.tsx',{
       react:{...React,useEffect:()=>{},useState:v=>[state[i++]??v,()=>{}],useRef:current=>({current})},
       '../../lib/clientSession':{},'./route-e.css':{},'../../lib/useLocale':{useCurrentLocale:()=>locale},
@@ -74,6 +74,11 @@ test('Route E shows the review after four completions and only offers generation
   assert.doesNotMatch(render({complete:false}),/Save reflection|Create Route E/);
   assert.match(render(),/Save reflection/);assert.doesNotMatch(render(),/Create Route E/);
   assert.match(render({reviewed:true}),/Create Route E/);
+  const waiting=render({reviewed:true,latestId:'saved',wait:{reason:'cooldown',remainingMs:61000}});
+  assert.match(waiting,/1:01/);
+  assert.match(waiting,/href="\/hometown\/saved"/);
+  assert.match(waiting,/<button class="button" disabled=""/);
+  assert.doesNotMatch(render({reviewed:true}),/<button class="button" disabled/);
   assert.doesNotMatch(render({reviewed:true,configured:false}),/Create Route E/);
   const nl=render({reviewed:true,latestId:'saved',locale:'nl'});
   assert.match(nl,/Andere Route E maken/);assert.match(nl,/\/hometown\/saved/);assert.match(nl,/Rotondes/);

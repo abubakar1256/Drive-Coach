@@ -65,7 +65,10 @@ async function main(){
     const r=await make();assert.equal(calls,2);assert.equal(r.snapshot.source,"PRIVATE_ROUTE_E");
     assert.deepEqual(r.snapshot.points[0],r.snapshot.points.at(-1));assert.deepEqual(r.matchedFocus,["roundabouts"]);
     assert.equal((await make()).id,r.id);assert.equal(calls,2);
-    assert.equal((await get()).latestId,r.id);
+    const after=await get();
+    assert.equal(after.latestId,r.id);
+    assert.equal(after.wait.reason,'cooldown');
+    assert.ok(after.wait.remainingMs>0&&after.wait.remainingMs<=300000);
     await assert.rejects(privateRoutes.getRoute("other",r.id),/not found/);
     request.requestKey=randomUUID();await assert.rejects(make(),/five minutes/);
     const parked={ownerId:userId,parked:true};
@@ -77,6 +80,7 @@ async function main(){
     await db.plan.update({where:{id:userId},data:{tier:"Premium"}});
     await db.subscription.update({where:{id:grant.id},data:{centreId:null}});
     await age();
+    assert.equal((await get()).wait,null);
     const second=await make();
     assert.notDeepEqual(second.snapshot.points,r.snapshot.points);
     assert.deepEqual((await privateRoutes.getRoute(userId,r.id)).snapshot,r.snapshot);

@@ -17,6 +17,7 @@ import type { Prisma } from "@prisma/client";
 import { checkedPoolForDrive, type ExtraDrive } from "./route-e-policy";
 
 const MAX_REQUESTS = 8;
+const COOLDOWN_MS = 5 * 60_000;
 function input<T extends object>(type: new()=>T, data: T): T {
   const dto=plainToInstance(type,data);
   if(validateSync(dto,{whitelist:true,forbidNonWhitelisted:true}).length) throw new BadRequestException("Check the preparation request fields");
@@ -24,6 +25,22 @@ function input<T extends object>(type: new()=>T, data: T): T {
 }
 const asJson = (value: unknown) => value as Prisma.InputJsonValue;
 const budgetValue = (key: string, maximum: number) => { const n=Number(process.env[key]); return Number.isSafeInteger(n)&&n>=MAX_REQUESTS&&n<=maximum?n:0; };
+
+function routingBuckets(now:Date) {
+  const day=now.toISOString().slice(0,10), month=day.slice(0,7);
+  return [
+    {bucket:"month:"+month,limit:budgetValue("HOMETOWN_MONTHLY_REQUEST_BUDGET",10000),reset:Date.UTC(now.getUTCFullYear(),now.getUTCMonth()+1,1)},
+    {bucket:"day:"+day,limit:budgetValue("HOMETOWN_DAILY_REQUEST_BUDGET",1000),reset:Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()+1)}
+  ];
+}
+
+async function cooldown(db:Prisma.TransactionClient,userId:string,now:Date) {
+  const latest=await db.preparationGeneration.findFirst({
+    where:{userId,createdAt:{gt:new Date(now.getTime()-COOLDOWN_MS)}},
+    orderBy:{createdAt:"desc"},select:{createdAt:true},
+  });
+  return latest ? latest.createdAt.getTime()+COOLDOWN_MS : 0;
+}
 
 @Injectable()
 export class PersonalizedPracticeService {
@@ -62,14 +79,25 @@ export class PersonalizedPracticeService {
   routingConfigured() {
     return Boolean(budgetValue("HOMETOWN_DAILY_REQUEST_BUDGET",1000) && budgetValue("HOMETOWN_MONTHLY_REQUEST_BUDGET",10000) && (process.env.MAPBOX_DIRECTIONS_TOKEN??process.env.NEXT_PUBLIC_MAPBOX_TOKEN));
   }
+  // Read-only estimate. The locked reservation below remains authoritative.
+  async routingWait(userId:string,now=new Date()) {
+    if(!this.routingConfigured()) return null;
+    const buckets=routingBuckets(now);
+    const [until,usage]=await Promise.all([
+      cooldown(this.prisma,userId,now),
+      this.prisma.preparationRoutingBudget.findMany({where:{bucket:{in:buckets.map(b=>b.bucket)}}})
+    ]);
+    const full=buckets.find(b=>(usage.find(row=>row.bucket===b.bucket)?.reserved??0)+MAX_REQUESTS>b.limit);
+    const remaining=Math.max(until,full?.reset??0)-now.getTime();
+    return remaining>0 ? {reason:full?"allowance":"cooldown",remainingMs:remaining} : null;
+  }
   async reserveRouting(userId:string, requestKey:string) {
-    const daily=budgetValue("HOMETOWN_DAILY_REQUEST_BUDGET",1000),monthly=budgetValue("HOMETOWN_MONTHLY_REQUEST_BUDGET",10000);
     if(!this.routingConfigured())throw new ServiceUnavailableException("Private routing is not enabled within an approved provider allowance. No requests were made.");
-    const now=new Date(),day=now.toISOString().slice(0,10),month=day.slice(0,7);
     await this.prisma.$transaction(async tx=>{
       await tx.$queryRawUnsafe('SELECT "id" FROM "User" WHERE "id"=$1 FOR UPDATE',userId);
-      if(await tx.preparationGeneration.findFirst({where:{userId,createdAt:{gt:new Date(Date.now()-300_000)}}}))throw new HttpException("Please wait five minutes before another private route request.",429);
-      for(const [bucket,limit] of [[`month:${month}`,monthly],[`day:${day}`,daily]] as const) {
+      const now=new Date();
+      if(await cooldown(tx,userId,now))throw new HttpException("Please wait five minutes before another private route request.",429);
+      for(const {bucket,limit} of routingBuckets(now)) {
         await tx.preparationRoutingBudget.upsert({where:{bucket},create:{bucket,reserved:0},update:{}});
         await tx.$queryRawUnsafe('SELECT "bucket" FROM "PreparationRoutingBudget" WHERE "bucket"=$1 FOR UPDATE',bucket);
         const used=await tx.preparationRoutingBudget.findUniqueOrThrow({where:{bucket}});

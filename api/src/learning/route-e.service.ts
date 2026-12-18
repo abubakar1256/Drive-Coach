@@ -73,7 +73,10 @@ export class RouteEService {
     return {centre,pool,steps,last,history,status};
   }
 
-  async status(userId:string,slug:string) {return (await this.context(userId,slug)).status;}
+  async status(userId:string,slug:string) {
+    const {status}=await this.context(userId,slug);
+    return {...status,wait:status.reviewed ? await this.practice.routingWait(userId) : null};
+  }
 
   async reflect(userId:string,slug:string,body:SeriesReflectionDto) {
     const dto=validate(SeriesReflectionDto,userId,body);

@@ -26,5 +26,7 @@
 .series-parked {margin:18px 0; flex-wrap:nowrap}
 .series-parked input {accent-color:#10694e; width:20px; height:20px; flex-shrink:0}
 .route-e button:disabled {opacity:.6; cursor:default}
+.series-wait {margin: 0 0 16px; padding: 14px 18px; background: #e4f3eb; border-radius:14px; font-variant-numeric:tabular-nums}
+.series-wait small {margin:4px 0 0}
 .route-e [role=alert] {color:#9d301a}
 @media(max-width:720px){.series-steps {grid-template-columns:repeat(2,minmax(0,1fr))}.series-focus button {font-size:.9rem}.route-e .button {width:100%}}
