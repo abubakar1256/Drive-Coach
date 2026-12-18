@@ -162,7 +162,9 @@ export class PersonalizedPracticeService {
       if(!centre || !checkedPoolForDrive(centre,snapshot)) throw new ForbiddenException("Route E needs a fresh source check. Choose another version at the centre.");
       const {departure, passages, selection, pathHash, series, ...visible}=snapshot;
       return {id:row.id,ownerId:userId,placeName:row.placeName,level:row.level,createdAt:row.createdAt,expiresAt:row.expiresAt,
-        snapshot:{...visible,passages:passages.map(({sequence,junction})=>({sequence,junction}))},focusCodes:row.focusCodes,
+        snapshot:{...visible,passages:passages.map(({sequence,junction,longitude,latitude})=>({
+          sequence,junction,pointIndex:visible.points.findIndex(([x,y])=>x===longitude && y===latitude)
+        }))},focusCodes:row.focusCodes,
         matchedFocus:row.focusCodes.filter(c=>snapshot.observedFeatures.includes(c)),unknownFocus:row.focusCodes.filter(c=>!snapshot.observedFeatures.includes(c)),sessions,
         label:"Route E · Personal practice with reviewed passage points",evidence:"Mapbox reports manoeuvres. These points are not a guaranteed exam itinerary or places to stop.",attribution:"Road routing © Mapbox."};
     }

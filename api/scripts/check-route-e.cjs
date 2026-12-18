@@ -64,6 +64,8 @@ async function main(){
     await service.reflect(userId,slug,review);
     const r=await make();assert.equal(calls,2);assert.equal(r.snapshot.source,"PRIVATE_ROUTE_E");
     assert.deepEqual(r.snapshot.points[0],r.snapshot.points.at(-1));assert.deepEqual(r.matchedFocus,["roundabouts"]);
+    assert.deepEqual(r.snapshot.points,r.snapshot.geometry);
+    assert.ok(r.snapshot.passages.every(p=>p.pointIndex>0 && p.pointIndex<r.snapshot.points.length-1));
     assert.equal((await make()).id,r.id);assert.equal(calls,2);
     const after=await get();
     assert.equal(after.latestId,r.id);

@@ -130,8 +130,7 @@ export class RouteEService {
         const hash=pathHash(checked.geometry);
         if(seen.has(hash)) continue;
         const drive:ExtraDrive={...checked,source:"PRIVATE_ROUTE_E",series:status.series,centreSlug:slug,departure:pool.departure,
-          passages,selection:selectionKey(passages),pathHash:hash,
-          points:[pool.departure,...passages,pool.departure].map(coordinate)};
+          passages,selection:selectionKey(passages),pathHash:hash};
         if(!best || matchScore(drive,status.focus)>matchScore(best,status.focus)) best=drive;
         if(status.focus.every(c=>!["roundabouts","junctions","lanes"].includes(c)||best!.observedFeatures.includes(c))) break;
       }

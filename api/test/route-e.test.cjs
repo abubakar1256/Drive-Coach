@@ -22,6 +22,18 @@ test('Route E uses only verified nonduplicate references for the requested centr
  rows[0].centreId='other';rows[1].verifiedAt=null;rows[2].sourceFingerprint='stale';rows[3].duplicateOfSequence=1;rows[4].junction='unreviewed';rows[5].latitude=null;
  assert.equal(reviewedPool('alken',start,rows).points.length,26);
 });
+test('long templates are reduced before routing so the mobile link can carry every validated point',()=>{
+ const pool=reviewedPool('alken',start,points());
+ const base=[start,...[2,6,10,14,18,22,26,30].map(i=>pool.points[i]),start];
+ const options=candidates(pool.departure,pool.points,[base],[],[],randomSeed(4));
+ assert.ok(options.some(o=>o.anchors.length===5 && o.passages.length===2));
+ for(const {anchors,passages} of options){
+   assert.ok(anchors.length<=5);
+   assert.deepEqual(anchors.filter(p=>passages.includes(p)),passages);
+   assert.deepEqual(anchors[0],pool.departure);
+   assert.deepEqual(anchors.at(-1),pool.departure);
+ }
+});
 test('Route E changes passages, closes at the same start and respects mobile and search limits',()=>{
  const rows=points(),pool=reviewedPool('alken',start,rows),original=structuredClone(pool);
  const first=candidates(pool.departure,pool.points,[],[],[],randomSeed(4));

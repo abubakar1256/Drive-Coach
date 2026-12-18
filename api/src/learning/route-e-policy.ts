@@ -73,7 +73,8 @@ export function candidates(start:Start, pool:Passage[], templates:RouteAnchor[][
   const options=new Map<string,Choice & {score:number}>();
   function add(passages:Passage[], anchors:RouteAnchor[]) {
     const key=selectionKey(passages);
-    if (recent.has(key) || passageShapeIssues(anchors,start,passages).length) return;
+    if (anchors.length>5 || recent.has(key) || passageShapeIssues(anchors,start,passages).length) return;
+    if (geometryIssues(anchors.map(coordinate)).length) return;
     if (passages.some((p,i)=>passages.slice(0,i).some(q=>distance(p,q)<80))) return;
     const km=snapshotDistance(anchors.map(coordinate))/1000;
     const score=random()*2 + passages.reduce((n,p)=>n+affinity.get(p.id)!,0)/passages.length*3 - Math.abs(km-12)*.18;
@@ -86,10 +87,10 @@ export function candidates(start:Start, pool:Passage[], templates:RouteAnchor[][
     while(bag.length && chosen.length<count) chosen.push(bag.splice(Math.floor(random()*bag.length),1)[0]);
     if(chosen.length!==count) continue;
     const anchors=[start,...chosen,start];
-    if(!geometryIssues(anchors.map(coordinate)).length) add(chosen,anchors);
+    add(chosen,anchors);
   }
-  // Retain useful road-shaping controls near the departure. Replace internal
-  // controls only, and validate the entire changed route afresh with Directions.
+  // Keep the two passages and one useful control in travel order. Reduce the
+  // template before Directions so a single mobile link carries every checked stop.
   for(const base of templates) {
     if(base.length<5 || distance(base[0],start)>1 || distance(base[base.length-1],start)>1) continue;
     const nearby=usable.map(p=>{
@@ -99,13 +100,25 @@ export function candidates(start:Start, pool:Passage[], templates:RouteAnchor[][
     }).filter(v=>v.d<1300).sort((a,b)=>a.index-b.index);
     for(const a of nearby) for(const b of nearby) {
       if(a.index>=b.index || Math.max(a.d,b.d)<100) continue;
-      const anchors=base.slice();
-      anchors[a.index]=a.p; anchors[b.index]=b.p;
-      add([a.p,b.p],anchors);
+      let best=0,detour=0;
+      for(let i=1;i<base.length-1;i++) {
+        if(i===a.index || i===b.index) continue;
+        const control=base[i];
+        if(Math.min(distance(control,start),distance(control,a.p),distance(control,b.p))<80) continue;
+        const before=i<a.index?start:i<b.index?a.p:b.p;
+        const after=i<a.index?a.p:i<b.index?b.p:start;
+        const extra=distance(before,control)+distance(control,after)-distance(before,after);
+        if(extra>detour) {best=i;detour=extra;}
+      }
+      if(!best) continue;
+      const {latitude,longitude}=base[best];
+      const via=[a,b,{index:best,p:{latitude,longitude}}].sort((x,y)=>x.index-y.index);
+      add([a.p,b.p],[start,...via.map(v=>v.p),start]);
     }
   }
   const ranked=[...options.values()].sort((a,b)=>b.score-a.score);
-  const shaped=ranked.filter(v=>v.anchors.length>5), plain=ranked.filter(v=>v.anchors.length<=5);
+  const shaped=ranked.filter(v=>v.anchors.length>v.passages.length+2);
+  const plain=ranked.filter(v=>v.anchors.length===v.passages.length+2);
   const picks:Choice[]=[];
   while(picks.length<8 && (shaped.length || plain.length)) {
     const preferred=picks.length%2 ? plain : shaped;
