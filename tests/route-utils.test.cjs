@@ -59,13 +59,36 @@ function renderGoogleLinks(locale, links) {
   componentModule._compile(ts.transpileModule(fs.readFileSync(componentFile, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText, componentFile);
   return renderToStaticMarkup(React.createElement(componentModule.exports.default, { links, routeLabel: "Route A" }));
 }
-test("route navigation shows a single directions action in English and Dutch", () => {
+test("route navigation distinguishes getting to the start from practising, and keeps Waze", () => {
   const links = routeNavigationLinks(Array.from({ length: 25 }, (_, index) => ({ latitude: 50 + index / 1000, longitude: 5 })));
   const html = renderGoogleLinks("en", links);
-  assert.equal([...html.matchAll(/href="https:\/\/www\.google\.com\/maps\/dir\//g)].length, 1);
+  assert.equal([...html.matchAll(/href="https:\/\/www\.google\.com\/maps\/dir\//g)].length, 2);
+  assert.match(html, /Navigate to start in Google Maps/);
+  assert.match(html, /Navigate to start in Waze/);
   assert.match(html, /Get directions in Google Maps/);
   assert.match(html, /dir_action=navigate/);
   assert.doesNotMatch(html, /<select|Part 1|Full loop|target="_blank"/);
   assert.match(renderGoogleLinks("nl", links), /Routebeschrijving in Google Maps/);
+  assert.match(renderGoogleLinks("nl", links), /Naar startpunt met Google Maps/);
   assert.equal(renderGoogleLinks("en", null), "");
+});
+
+test("Google Maps start navigation uses only the selected route's start and leaves origin to Maps", () => {
+  for (const start of [{latitude:50.88599,longitude:5.298273},{latitude:51.15,longitude:4.44},{latitude:0,longitude:0}]) {
+    const route=[start,{latitude:start.latitude+.01,longitude:start.longitude+.01},start];
+    const links=routeNavigationLinks(route),url=new URL(links.googleStartUrl);
+    assert.equal(url.origin+url.pathname,'https://www.google.com/maps/dir/');
+    assert.deepEqual([...url.searchParams.keys()],['api','destination','travelmode','dir_action']);
+    assert.equal(url.searchParams.get('api'),'1');
+    assert.equal(url.searchParams.get('destination'),`${start.latitude},${start.longitude}`);
+    assert.equal(url.searchParams.get('travelmode'),'driving');
+    assert.equal(url.searchParams.get('dir_action'),'navigate');
+    assert.equal(links.googleUrl,googleMapsNavigationUrl(route));
+    assert.equal(new URL(links.wazeUrl).searchParams.get('ll'),url.searchParams.get('destination'));
+    assert.notEqual(links.googleUrl,links.googleStartUrl);
+  }
+});
+
+test("Google Maps start navigation rejects missing or invalid positions", () => {
+  for(const point of [undefined,null,{}, {latitude:'50',longitude:5},{latitude:91,longitude:5},{latitude:50,longitude:-181},{latitude:NaN,longitude:5}]) assert.equal(loaded.exports.googleMapsStartNavigationUrl(point),null);
 });

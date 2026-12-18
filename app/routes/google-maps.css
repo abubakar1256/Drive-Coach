@@ -20,6 +20,8 @@
 .route-navigation { padding: 16px; border: 1px solid #cbded4; border-radius: 16px; background: #f4faf5; }
 .route-navigation-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .route-navigation-actions > a { flex: 1 1 210px; }
+.google-maps-links .google-start-button { background:#fff; color:#156e58; border:1px solid #b7d5c5; }
+.google-maps-links .google-start-button:hover { background:#e9f4ed; }
 
 .navigation-duration-note, .navigation-check-message {
   margin: 12px 0;

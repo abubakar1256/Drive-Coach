@@ -83,6 +83,14 @@ export function googleMapsNavigationUrl(points: RoutePointLike[]): string | null
   return `https://www.google.com/maps/dir/?${params.toString()}`;
 }
 
+// Let Google Maps resolve the user's current location; do not collect or
+// include a live position in the URL. This link goes only to the route start.
+export function googleMapsStartNavigationUrl(point?: RoutePointLike | null): string | null {
+  if (!point || !hasCoordinates(point)) return null;
+  const params = new URLSearchParams({ api: "1", destination: `${point.latitude},${point.longitude}`, travelmode: "driving", dir_action: "navigate" });
+  return `https://www.google.com/maps/dir/?${params.toString()}`;
+}
+
 // Waze deep links take one destination.
 // No live location, account data or API key is included in this outbound URL.
 export function wazeStartNavigationUrl(point?: RoutePointLike | null): string | null {
@@ -93,5 +101,5 @@ export function wazeStartNavigationUrl(point?: RoutePointLike | null): string | 
 
 export function routeNavigationLinks(points: RoutePointLike[]) {
   const googleUrl = googleMapsNavigationUrl(points);
-  return googleUrl ? { googleUrl, wazeUrl: wazeStartNavigationUrl(points[0]) } : null;
+  return googleUrl ? { googleUrl, googleStartUrl: googleMapsStartNavigationUrl(points[0]), wazeUrl: wazeStartNavigationUrl(points[0]) } : null;
 }
