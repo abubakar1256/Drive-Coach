@@ -78,7 +78,7 @@ for(const [code,expected] of [[1,/Location permission denied/],[2,/location is u
 });
 
 test('returning from navigation restores only the current route active session, with GPS off',async()=>{
- const h=harness({resumeSessions:[{id:'other',routeId:'route-b',completedAt:null,completionPct:60},{id:'ended',routeId:'route-a',completedAt:'2026-12-18',completionPct:100},{id:'active',routeId:'route-a',completedAt:null,completionPct:18}]});try{
+ const h=harness({resumeSessions:[{id:'other',routeId:'route-b',completedAt:null,completionPct:60},{id:'ended',routeId:'route-a',completedAt:'2026-12-18',completionPct:100},{id:'active',routeId:'route-a',completedAt:null,completionPct:18,recordingEligible:true}]});try{
   h.runEffects();await flush();h.render();assert.match(h.text(),/active practice session has been restored/);assert.equal(h.progress(),18);assert.equal(h.watches.length,0);assert.match(h.text(),/GPS · Off/);assert.ok(h.button('End practice'));
  }finally{h.restore();}
 });
@@ -87,10 +87,17 @@ test('locked and signed-out pages cannot restore a session or request GPS',async
  for(const option of [{signedOut:true},{practiceReady:false}]){const h=harness(option);try{h.runEffects();await flush();h.render();assert.equal(h.calls.length,0);assert.equal(h.watches.length,0);assert.equal(h.progress(),0);}finally{h.restore();}}
 });
 
+test('legacy and unknown recording eligibility keep the standard Start flow available',async()=>{
+ for(const recordingEligible of [false,undefined]){const h=harness({resumeSessions:[{id:'legacy',routeId:'route-a',completedAt:null,completionPct:18,recordingEligible}]});try{
+  h.runEffects();await flush();h.render();assert.equal(h.button('End practice'),undefined);assert.ok(h.button('Start practice'));assert.equal(h.watches.length,0);
+  h.button('Start practice').props.onClick();h.render();h.dialog().onWithoutGps();await flush();h.render();assert.equal(h.calls.at(-1).url,'/api/v1/practice-sessions');assert.equal(h.progress(),0);
+ }finally{h.restore();}}
+});
+
 test('a late restore response cannot overwrite a session just started by the user',async()=>{
  let resolve;const pending=new Promise(r=>resolve=r),h=harness({resumeSessions:pending});try{
   h.runEffects();await flush();h.button('Start practice').props.onClick();h.render();h.dialog().onWithoutGps();await flush();h.render();
-  resolve([{id:'stale-session',routeId:'route-a',completedAt:null,completionPct:77}]);await flush();h.render();assert.equal(h.progress(),0);assert.doesNotMatch(h.text(),/active practice session has been restored/);
+  resolve([{id:'stale-session',routeId:'route-a',completedAt:null,completionPct:77,recordingEligible:true}]);await flush();h.render();assert.equal(h.progress(),0);assert.doesNotMatch(h.text(),/active practice session has been restored/);
   h.button('End practice').props.onClick();await flush();assert.equal(h.calls.at(-1).url,'/api/v1/practice-sessions/test-session');
  }finally{h.restore();}
 });

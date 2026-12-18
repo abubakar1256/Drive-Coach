@@ -8,6 +8,7 @@ The supplied 45-second video shows a practice recording starting after GPS conse
 - Explain the distinction in the GPS consent dialog. Location access stays opt-in.
 - Rename the end-session action to **End practice / Oefenrit stoppen**. A partial session remains ENDED, with its measured percentage and reflection. Only the existing server-confirmed COMPLETED result marks a route complete.
 - Restore the authenticated user's active session for the current route after returning from navigation. Do not restore other routes or ended sessions, request location automatically, or let a late restore overwrite a newly started session.
+- Only restore sessions that the API marks recording-eligible. Legacy sessions without a route snapshot keep the standard Start flow, which obtains a usable reviewed snapshot. History exposes a boolean, not saved route geometry.
 - Keep the full driving geometry in view by default. Camera following is explicit and only works near the driving geometry. Manual dragging exits follow mode. **Show full route** restores the route bounds.
 - Do not move the camera or append a displayed track from weak, stale or invalid GPS. Explain weak GPS and being away from the route. Existing consented server observations and server-side progress validation remain in place.
 - Apply the shared components across centres/routes, with English and Dutch copy.
