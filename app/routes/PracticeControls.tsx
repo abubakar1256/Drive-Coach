@@ -75,7 +75,7 @@ export default function PracticeControls({ routeLabel, nextRoute, centreSlug, pa
       if (!response.ok) return;
       const sessions = await response.json().catch(() => null);
       if (cancelled || revision !== sessionRevision.current || !Array.isArray(sessions)) return;
-      const active = sessions.find(item => item.routeId === routeId && !item.completedAt && typeof item.id === "string");
+      const active = sessions.find(item => item.routeId === routeId && !item.completedAt && typeof item.id === "string" && item.recordingEligible === true);
       if (!active) return;
       setSessionId(active.id);
       setProgress(Math.max(0, Math.min(100, Number(active.completionPct) || 0)));
