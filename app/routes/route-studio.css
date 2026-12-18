@@ -90,3 +90,16 @@
 @media(max-width:900px) { .route-workspace .route-detail-layout { grid-template-columns:1fr; }.route-workspace .route-detail-map { position:static; }.route-workspace .mapbox-shell { height:430px; }.route-overview-metrics > div { padding:20px 16px; }.route-workspace .detail-point-list { max-height:360px; } }
 @media(max-width:600px) { .route-page .route-detail { padding-top:20px; }.route-page .route-detail-head { padding:28px 24px; border-radius:20px; }.route-workspace .route-access-summary { align-items:flex-start; }.route-workspace .route-meta { font-size:12px; max-width:60%; }.route-access-pill{white-space:nowrap;}.route-overview-metrics { grid-template-columns:1fr 1fr; border-radius:17px; }.route-overview-metrics > div { padding:18px; border-bottom:1px solid #e6eee8; }.route-overview-metrics > div:nth-child(2) { border-right:0; }.route-overview-metrics > div:nth-child(3) { border-bottom:0; }.route-overview-metrics strong{font-size:27px;}.route-overview-metrics > div > span{font-size:9px;}.route-workspace .mapbox-shell { height:350px; }.route-map-inspector{padding:15px;}.route-map-topbar{padding:14px 15px;}.route-workspace .practice-controls,.route-workspace .route-detail-sidebar > .unlock-card[role="status"] { padding:19px; }.gps-consent-dialog{padding:24px;}.gps-consent-dialog h2{font-size:29px;} }
 @media(prefers-reduced-motion:reduce){.route-workspace * {scroll-behavior:auto!important;animation:none!important;transition:none!important;}}
+
+/* Keep navigation and practice recording distinct, especially after enabling GPS. */
+.practice-start-explainer { margin:0 0 14px; font-size:12px; line-height:1.7; color:#637b70; }
+.practice-navigation-next { margin:18px 0; padding:18px; border:1px solid #bbdbcb; border-radius:15px; background:#f0f8f4; }
+.practice-navigation-next h3 { margin:7px 0 9px; font-size:19px; color:#143e32; }
+.practice-navigation-next p,.practice-navigation-next > small { font-size:12px; line-height:1.7; color:#4b695a; }
+.practice-navigation-next .route-navigation { margin:14px 0; padding:0; border:0; background:transparent; }
+.practice-navigation-next .route-navigation-actions { grid-template-columns:1fr; }
+.gps-status-chip.is-weak { color:#8a580a; background:#fff2d9; }
+.mapbox-camera-actions { display:flex; gap:6px; flex-wrap:wrap; }
+.mapbox-camera-actions button:disabled { opacity:.5; cursor:not-allowed; }
+.mapbox-helper small { max-width:290px; line-height:1.5; }
+@media(max-width:600px) { .mapbox-loop-key { max-width:calc(100% - 32px); padding:10px; }.mapbox-camera-actions button { font-size:10px; }.mapbox-helper { max-width:calc(100% - 32px); }.mapbox-helper small { max-width:220px; } }

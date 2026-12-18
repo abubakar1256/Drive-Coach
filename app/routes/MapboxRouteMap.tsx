@@ -5,6 +5,7 @@ import mapboxgl from "mapbox-gl";
 import type { Centre } from "../../lib/data";
 import { useCurrentLocale } from "../../lib/useLocale";
 import { routeLoopSummary } from "../../lib/route-utils";
+import { distanceToPracticeRoute } from "../../lib/practice-location";
 
 type Coordinate = [number, number];
 type Props = {
@@ -25,6 +26,8 @@ export default function MapboxRouteMap({ centre, selectedIndex, onSelect, livePo
   const liveMarkerRef = useRef<mapboxgl.Marker | null>(null);
   const [mapReady, setMapReady] = useState(false);
   const [showPoints, setShowPoints] = useState(false);
+  const [followPosition, setFollowPosition] = useState(false);
+  const nearRoute = livePosition !== null && distanceToPracticeRoute(livePosition, centre.roadGeometry ?? []) <= 200;
   const roadLoop = routeLoopSummary(centre.roadGeometry?.map(([longitude, latitude]) => ({longitude, latitude})) ?? [], 25);
   const loop = { closed: routeLoopSummary(centre.routePoints).closed && roadLoop.closed, direction: roadLoop.direction };
 
@@ -43,6 +46,7 @@ export default function MapboxRouteMap({ centre, selectedIndex, onSelect, livePo
       attributionControl: true,
     });
     mapRef.current = map;
+    map.on("dragstart", () => setFollowPosition(false));
 
     map.on("load", () => {
       // Attention-point anchors are not road geometry; show markers only until
@@ -115,9 +119,29 @@ export default function MapboxRouteMap({ centre, selectedIndex, onSelect, livePo
       liveMarkerRef.current.setLngLat(livePosition);
     }
     liveMarkerRef.current.getElement().classList.toggle("is-tracking", tracking);
-    if (tracking) map.easeTo({ center: livePosition, duration: 650, essential: true });
-  }, [livePosition, tracking, nl, mapReady]);
+    if (tracking && followPosition && nearRoute) map.easeTo({ center: livePosition, duration: 650, essential: true });
+  }, [livePosition, tracking, nl, mapReady, followPosition, nearRoute]);
+
+  function showFullRoute() {
+    setFollowPosition(false);
+    const coordinates = centre.roadGeometry?.length ? centre.roadGeometry : centre.routeCoordinates;
+    if (!mapRef.current || !mapReady || !coordinates.length) return;
+    const bounds = coordinates.reduce((bounds, point) => bounds.extend(point), new mapboxgl.LngLatBounds(coordinates[0], coordinates[0]));
+    mapRef.current.fitBounds(bounds, { padding: 70, duration: 450 });
+  }
 
   const direction = nl ? loop.direction?.replace("E", "O") : loop.direction;
-  return <div className="mapbox-shell"><div ref={containerRef} className="mapbox-container" /><div className="mapbox-loop-key"><strong>{loop.closed ? (nl ? "Start en einde op dezelfde plek" : "Start and finish at the same point") : (nl ? "Start en einde" : "Start and finish")}</strong><small>{direction ? `${nl ? "Vertrek richting" : "Initial direction"}: ${direction} · ` : ""}{nl ? "Volg de pijlen; niet stoppen bij elk punt." : "Follow the arrows; points are not stops."}</small><button type="button" aria-pressed={showPoints} onClick={() => setShowPoints(v => !v)}>{showPoints ? (nl ? "Vormpunten verbergen" : "Hide shaping points") : (nl ? "Vormpunten tonen" : "Show shaping points")}</button></div><div className="mapbox-helper"><span><i className={tracking ? "is-live" : ""} /> {tracking ? (nl ? "Live oefen-GPS" : "Live practice GPS") : (nl ? "Volledige route" : "Full route")}</span><small>{tracking ? (nl ? "Je positie en spoor verschijnen hier" : "Your position and track appear here") : (nl ? "Eén doorlopende oefenrit" : "One continuous practice drive")}</small></div></div>;
+  return <div className="mapbox-shell">
+    <div ref={containerRef} className="mapbox-container" />
+    <div className="mapbox-loop-key">
+      <strong>{loop.closed ? (nl ? "Start en einde op dezelfde plek" : "Start and finish at the same point") : (nl ? "Start en einde" : "Start and finish")}</strong>
+      <small>{direction ? `${nl ? "Vertrek richting" : "Initial direction"}: ${direction} · ` : ""}{nl ? "Volg de pijlen; niet stoppen bij elk punt." : "Follow the arrows; points are not stops."}</small>
+      <div className="mapbox-camera-actions">
+        <button type="button" onClick={showFullRoute}>{nl ? "Volledige route tonen" : "Show full route"}</button>
+        <button type="button" aria-pressed={followPosition} disabled={!tracking || !nearRoute} onClick={() => setFollowPosition(value => !value)}>{followPosition ? (nl ? "Volgen stoppen" : "Stop following") : (nl ? "Mijn positie volgen" : "Follow my position")}</button>
+        <button type="button" aria-pressed={showPoints} onClick={() => setShowPoints(v => !v)}>{showPoints ? (nl ? "Vormpunten verbergen" : "Hide shaping points") : (nl ? "Vormpunten tonen" : "Show shaping points")}</button>
+      </div>
+    </div>
+    <div className="mapbox-helper"><span><i className={tracking && nearRoute ? "is-live" : ""} /> {tracking && nearRoute ? (nl ? "Live oefen-GPS" : "Live practice GPS") : (nl ? "Volledige route" : "Full route")}</span><small>{tracking && livePosition && !nearRoute ? (nl ? "Je bent niet bij de route. Navigeer eerst naar het startpunt." : "You are away from this route. Navigate to the start point first.") : (nl ? "De oefenroute blijft zichtbaar. GPS start geen navigatie." : "The practice route stays visible. GPS does not start navigation.")}</small></div>
+  </div>;
 }

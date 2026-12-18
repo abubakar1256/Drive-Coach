@@ -11,7 +11,7 @@ test('closed map has one shared start/finish, hidden shaping markers and directi
   try{
     global.document={createElement:element};process.env.NEXT_PUBLIC_MAPBOX_TOKEN='test-not-a-real-token';
     const hooks={useRef:v=>({current:refs++===0?{}:v}),useState:v=>[v,()=>{}],useEffect:fn=>effects.push(fn)};
-    const utils=load('lib/route-utils.ts'),component=load('app/routes/MapboxRouteMap.tsx',{react:hooks,'mapbox-gl':{Map,Marker,LngLatBounds:Bounds},'../../lib/useLocale':{useCurrentLocale:()=> 'en'},'../../lib/route-utils':utils}).default;
+    const utils=load('lib/route-utils.ts'),component=load('app/routes/MapboxRouteMap.tsx',{react:hooks,'mapbox-gl':{Map,Marker,LngLatBounds:Bounds},'../../lib/useLocale':{useCurrentLocale:()=> 'en'},'../../lib/route-utils':utils,'../../lib/practice-location':load('lib/practice-location.ts')}).default;
     const geometry=[[5,50],[5,50.01],[5.01,50.01],[5.01,50],[5,50]],points=geometry.map(([longitude,latitude])=>({longitude,latitude}));
     component({centre:{routePoints:points,routeCoordinates:geometry,roadGeometry:geometry},selectedIndex:0,onSelect(){},livePosition:null,liveTrack:[],tracking:false});
     effects.forEach(fn=>fn());maps[0].load();

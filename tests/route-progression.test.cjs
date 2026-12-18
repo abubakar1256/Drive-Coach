@@ -84,6 +84,7 @@ test('actual practice handlers retain confirmed next-step after reflection, but 
         '../../lib/clientSession': {authFetch: async () => ({ok: true, json: async () => ({completionKind: kind, completionPct: kind === 'COMPLETED' ? 100 : 40})})},
         '../../lib/i18n': {isLocale: () => true},
         '../../lib/useLocale': {useSiteCopy: () => ({route: {completePractice: 'End practice', finishError: 'Error'}})},
+        '../../lib/practice-location': load('lib/practice-location.ts'),
         '../../lib/route-progression': helpers,
         './GoogleMapsLinks': {__esModule: true, default: () => null},
         './GpsConsentDialog': {__esModule: true, default: () => null},
