@@ -88,7 +88,7 @@ test("public catalogue exposes metadata only, with no automatic free route", () 
   const result = centreRouteCatalog(centreCatalogFixture);
   assert.equal(result.routes.filter(r => r.isFree).length, 0);
   assert.equal(result.routes.filter(r => r.canAccess).length, 0);
-  assert.equal(result.routes[0].label, "Route A"); assert.equal(result.routes[6].label, "Route G");
+  assert.deepEqual(result.routes.map(r => r.label), ["Route A", "Route B", "Route C", "Route D", "Extra 1", "Extra 2", "Extra 3"]);
   assert.ok(result.routes.slice(1).every(r => r.points.length === 0));
   assert.equal(result.routes[1].pointCount, 25);
   assert.equal(result.premiumInfo, null);

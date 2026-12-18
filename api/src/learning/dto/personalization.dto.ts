@@ -2,6 +2,19 @@ import { ArrayMaxSize, ArrayUnique, Equals, IsArray, IsIn, IsInt, IsOptional, Is
 import { PreparationVersionDto } from "./preparation.dto";
 import { focusCodes } from "../personalization-policy";
 
+export class SeriesReflectionDto {
+  @IsString() @Length(1,100) ownerId!: string;
+  @Matches(/^[a-f0-9]{64}$/) series!: string;
+  @IsArray() @ArrayUnique() @ArrayMaxSize(12) @IsIn([...focusCodes], {each:true}) focus!: string[];
+  @Equals(true) parked!: boolean;
+}
+export class RouteEGenerationDto {
+  @IsString() @Length(1,100) ownerId!: string;
+  @Matches(/^[a-f0-9]{64}$/) series!: string;
+  @IsUUID("4") requestKey!: string;
+  @Equals(true) parked!: boolean;
+  @Equals(true) consent!: boolean;
+}
 export class HometownGenerationDto extends PreparationVersionDto {
   @IsString() @Matches(/^gn:\d{1,12}$/) placeId!: string;
   @IsUUID("4") requestKey!: string;

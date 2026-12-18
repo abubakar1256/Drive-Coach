@@ -1,14 +1,21 @@
 import { Body, Controller, Delete, Get, Header, Param, Patch, Post, Query, Req, UseGuards } from "@nestjs/common";
 import { JwtAuthGuard, type AuthenticatedRequest } from "../auth/auth.guard";
 import { PersonalizedPracticeService } from "./personalized-practice.service";
-import { HometownGenerationDto, HometownReflectionDto, PrivateSessionDto } from "./dto/personalization.dto";
+import { HometownGenerationDto, HometownReflectionDto, PrivateSessionDto, RouteEGenerationDto, SeriesReflectionDto } from "./dto/personalization.dto";
+import { RouteEService } from "./route-e.service";
 import { CreateTrackPointDto } from "./dto/track.dto";
 import { searchHometowns } from "./belgian-places";
 
 @Controller("me/preparation")
 @UseGuards(JwtAuthGuard)
 export class PersonalizationController {
-  constructor(private readonly practice: PersonalizedPracticeService) {}
+  constructor(private readonly practice: PersonalizedPracticeService, private readonly extra: RouteEService) {}
+  @Get("centres/:slug/route-e") @Header("Cache-Control","private, no-store")
+  series(@Req() r:AuthenticatedRequest,@Param("slug") slug:string) {return this.extra.status(r.user.sub,slug);}
+  @Post("centres/:slug/route-e/reflection") @Header("Cache-Control","private, no-store")
+  seriesReview(@Req() r:AuthenticatedRequest,@Param("slug") slug:string,@Body() d:SeriesReflectionDto) {return this.extra.reflect(r.user.sub,slug,d);}
+  @Post("centres/:slug/route-e") @Header("Cache-Control","private, no-store")
+  routeE(@Req() r:AuthenticatedRequest,@Param("slug") slug:string,@Body() d:RouteEGenerationDto) {return this.extra.generate(r.user.sub,slug,d);}
   @Get("recommendations") @Header("Cache-Control","private, no-store")
   recommendations(@Req() r:AuthenticatedRequest) { return this.practice.recommendations(r.user.sub); }
   @Get("towns") @Header("Cache-Control","private, no-store")

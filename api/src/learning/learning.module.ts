@@ -9,7 +9,8 @@ import { PreparationController } from "./preparation.controller";
 import { PreparationService } from "./preparation.service";
 import { PersonalizedPracticeService } from "./personalized-practice.service";
 import { PersonalizationController } from "./personalization.controller";
+import { RouteEService } from "./route-e.service";
 import { PreparationCoverageController } from "./preparation-coverage.controller";
 
-@Module({ imports: [PrismaModule, AuthModule, RoutesModule, BillingModule], controllers: [LearningController, PreparationController, PersonalizationController, PreparationCoverageController], providers: [LearningService, PreparationService, PersonalizedPracticeService], exports:[PreparationService,PersonalizedPracticeService] })
+@Module({ imports: [PrismaModule, AuthModule, RoutesModule, BillingModule], controllers: [LearningController, PreparationController, PersonalizationController, PreparationCoverageController], providers: [LearningService, PreparationService, PersonalizedPracticeService, RouteEService], exports:[PreparationService,PersonalizedPracticeService] })
 export class LearningModule {}
