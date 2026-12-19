@@ -11,6 +11,7 @@ import { PersonalizedPracticeService } from "./personalized-practice.service";
 import { checkedPrivateSnapshot, coverageFingerprint } from "./personalization-policy";
 import { RouteEGenerationDto, SeriesReflectionDto } from "./dto/personalization.dto";
 import { reportedObservations } from "./reflection-trends";
+import { pointAnswers } from "./point-reflections";
 import { candidates, checkedPoolForDrive, digest, matchScore, pathHash, reviewedPool, selectionKey, validFocus, type ExtraDrive } from "./route-e-policy";
 
 function validate<T extends SeriesReflectionDto|RouteEGenerationDto>(type:new()=>T,userId:string,body:T) {
@@ -32,14 +33,16 @@ export class RouteEService {
     }});
     if(!centre) throw new NotFoundException("Centre not found");
     if(!(await this.access.centreAccess(userId,centre.id)).premium) throw new ForbiddenException("Route E requires Basic for this centre or Premium.");
-    // A repeat must not reset the end-of-series review. Bind to the first
-    // confirmed finish of each current version, regardless of driving order.
+    // Prefer a fully reviewed drive even if the learner skipped an older report.
+    // Keep the first qualifying finish stable across further repeats.
     const steps=await Promise.all(centre.routes.map(async (route,i)=>{
       const fingerprint=coverageFingerprint(route);
-      const session=await db.practiceSession.findFirst({
-        where:{userId,routeId:route.id,completionKind:"COMPLETED",completedAt:{not:null},routeSnapshot:{path:["routeFingerprint"],equals:fingerprint}},
-        orderBy:[{completedAt:"asc"},{id:"asc"}],select:{id:true,startedAt:true,completedAt:true,routeSnapshot:true,reflection:true}
+      const where={userId,routeId:route.id,completionKind:"COMPLETED",completedAt:{not:null},routeSnapshot:{path:["routeFingerprint"],equals:fingerprint}};
+      const find=(reviewed:boolean)=>db.practiceSession.findFirst({
+        where:reviewed?{...where,AND:[{routeSnapshot:{path:["pointsReviewed"],equals:true}}]}:where,
+        orderBy:[{completedAt:"asc"},{id:"asc"}],select:{id:true,startedAt:true,completedAt:true,visitedPoints:true,routeSnapshot:true,reflection:true}
       });
+      const session=await find(true)??await find(false);
       const snap=session?.routeSnapshot as Record<string,any>|null;
       const skills=new Set<string>();
       if(session?.completedAt) {
@@ -51,12 +54,19 @@ export class RouteEService {
         }
         if(snap?.coachingReview) for(const o of reportedObservations(session.id,session.startedAt,snap.coachingReview.savedAt,snap.coachingReview,true)) o.difficulties.forEach(k=>skills.add(k));
       }
-      return {session,snap,fingerprint,summary:{letter:"ABCD"[i],slug:route.slug,done:!!session?.completedAt,skills:[...skills]}};
+      const total=route.points.length;
+      const answers=pointAnswers(snap?.pointReflections,session?.visitedPoints??0,total);
+      answers.forEach(a=>a.skills.forEach(skill=>skills.add(skill)));
+      return {session,snap,fingerprint,answers,summary:{letter:"ABCD"[i],slug:route.slug,done:!!session?.completedAt,
+        sessionId:session?.id??null,total,answered:answers.length,skills:[...skills]}};
     }));
     const complete=steps.length===4 && steps.every(s=>s.summary.done);
     const series=digest(steps.map(s=>[s.fingerprint,s.session?.id]));
     const last=steps.slice().sort((a,b)=>(b.session?.completedAt?.getTime()??0)-(a.session?.completedAt?.getTime()??0))[0];
-    const review=complete && last.snap?.seriesReflection?.series===series ? last.snap.seriesReflection : null;
+    const reviewed=complete && steps.every(s=>s.summary.total>0 && s.summary.answered===s.summary.total);
+    const lastAnswer=Math.max(...steps.map(s=>Date.parse(s.snap?.lastPointReviewAt??"")||0));
+    const override=last?.snap?.seriesReflection;
+    const review=reviewed && override?.series===series && Date.parse(override.savedAt)>=lastAnswer ? override : null;
     const pool=reviewedPool(slug,centre.departure,centre.officialPassagePoints);
     const saved=complete ? await db.hometownRoute.findMany({where:{userId,sourceCentreId:centre.id,placeId:privateKey(centre.id)},orderBy:{createdAt:"desc"},take:12,select:{id:true,expiresAt:true,snapshot:true}}) : [];
     const history=saved.map(row=>row.snapshot as unknown as ExtraDrive).filter(s=>s.source==="PRIVATE_ROUTE_E");
@@ -64,18 +74,23 @@ export class RouteEService {
     const feedback=complete ? await db.hometownSession.findFirst({where:{userId,completedAt:{not:null},reflectedAt:{not:null},route:{placeId:privateKey(centre.id),sourceCentreId:centre.id,snapshot:{path:["series"],equals:series}}},orderBy:{reflectedAt:"desc"},select:{reflection:true,reflectedAt:true}}) : null;
     const recent=feedback?.reflection as {difficultyCategories:string[];instructorCategories:string[]}|null;
     const extra=recent ? validFocus([...recent.difficultyCategories,...recent.instructorCategories]) : [];
-    const focus=review ? validFocus(review.focus) : [];
-    if(review && feedback?.reflectedAt && feedback.reflectedAt.getTime()>Date.parse(review.savedAt)) {
+    const counts=new Map<string,number>();
+    for(const {answers} of steps) for(const answer of answers)
+      for(const skill of answer.skills) counts.set(skill,(counts.get(skill)??0)+1);
+    const suggested=validFocus(steps.flatMap(s=>s.summary.skills))
+      .sort((a,b)=>(counts.get(b)??0)-(counts.get(a)??0));
+    const focus=review ? validFocus(review.focus) : suggested;
+    if(reviewed && feedback?.reflectedAt && (!review || feedback.reflectedAt.getTime()>Date.parse(review.savedAt))) {
       focus.unshift(...extra.filter(code=>!focus.includes(code)));
     }
-    const status={ownerId:userId,series,steps:steps.map(s=>s.summary),complete,reviewed:!!review,focus,extra,
+    const status={ownerId:userId,series,steps:steps.map(s=>s.summary),complete,reviewed,focus,extra,
       configured:this.practice.routingConfigured(),pointCount:pool?.points.length??0,latestId:latest?.id??null};
     return {centre,pool,steps,last,history,status};
   }
 
   async status(userId:string,slug:string) {
     const {status}=await this.context(userId,slug);
-    return {...status,wait:status.reviewed ? await this.practice.routingWait(userId) : null};
+    return {...status,wait:status.complete ? await this.practice.routingWait(userId) : null};
   }
 
   async reflect(userId:string,slug:string,body:SeriesReflectionDto) {
@@ -84,6 +99,7 @@ export class RouteEService {
       await tx.$queryRawUnsafe('SELECT "id" FROM "User" WHERE "id"=$1 FOR UPDATE',userId);
       const {last,status}=await this.context(userId,slug,tx);
       if(!status.complete || status.series!==dto.series || !last.session) throw new ConflictException("Complete all four current routes before reviewing.");
+      if(!status.reviewed) throw new ConflictException("Review every numbered point on A–D first.");
       const id=last.session.id;
       await tx.$queryRawUnsafe('SELECT "id" FROM "PracticeSession" WHERE "id"=$1 AND "userId"=$2 FOR UPDATE',id,userId);
       const row=await tx.practiceSession.findFirstOrThrow({where:{id,userId,completionKind:"COMPLETED"},select:{routeSnapshot:true}});
@@ -97,7 +113,7 @@ export class RouteEService {
   async generate(userId:string,slug:string,body:RouteEGenerationDto) {
     const dto=validate(RouteEGenerationDto,userId,body);
     const {centre,pool,steps,history,status}=await this.context(userId,slug);
-    if(!status.reviewed || status.series!==dto.series) throw new ConflictException("Finish routes A–D and save your self-reflection first.");
+    if(!status.reviewed || status.series!==dto.series) throw new ConflictException("Finish routes A–D and save your self-reflection for every point first.");
     if(!pool || pool.points.length<2) throw new ConflictException("Reviewed departure and passage points required.");
     const requestKey=privateKey(centre.id)+":"+dto.requestKey;
     const key={userId_requestKey:{userId,requestKey}};

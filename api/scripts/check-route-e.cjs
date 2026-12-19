@@ -4,6 +4,7 @@ const { PrismaClient }=require("@prisma/client");
 const { randomUUID }=require("node:crypto");
 const assert=require("node:assert/strict");
 const { RouteEService }=require("../dist/src/learning/route-e.service");
+const { LearningService }=require("../dist/src/learning/learning.service");
 const { PersonalizedPracticeService }=require("../dist/src/learning/personalized-practice.service");
 const { RouteAccessService }=require("../dist/src/routes/route-access.service");
 const { snapshotDistance }=require("../dist/src/learning/practice-progress");
@@ -42,10 +43,15 @@ async function main(){
     const grant=await db.subscription.create({data:{userId,planId:userId,centreId,status:"ACTIVE",expiresAt:new Date(Date.now()+86400000)}});
     assert.equal((await access.centreAccess(userId,"other")).premium,false);
     const sessions=[];
+    const learning=new LearningService(db,driving,access,{});
     for(const letter of "ABCD"){
       const route=await db.route.create({data:{centreId,slug:centreId+letter,name:letter,status:"PUBLISHED",reviewedBy:"test",verificationStatus:"VERIFIED",durationMin:25}});
-      const s=await db.practiceSession.create({data:{userId,routeId:route.id,completedAt:new Date(),completionKind:letter==="D"?"ENDED":"COMPLETED",completionPct:100,
-        routeSnapshot:{routeFingerprint:coverageFingerprint({...route,points:[]}),geometry:[[5,50],[5.01,50]],routeVersion:1}}});
+      await db.routePoint.createMany({data:Array.from({length:25},(_,i)=>({
+        routeId:route.id,sequence:i+1,title:"Point "+(i+1),category:"junction",latitude:50,longitude:5+i/1000
+      }))});
+      const numbered=await db.routePoint.findMany({where:{routeId:route.id},orderBy:{sequence:"asc"}});
+      const s=await db.practiceSession.create({data:{userId,routeId:route.id,completedAt:new Date(),completionKind:letter==="D"?"ENDED":"COMPLETED",completionPct:100,visitedPoints:letter==="D"?1:25,
+        routeSnapshot:{routeFingerprint:coverageFingerprint({...route,points:numbered}),points:numbered.map(p=>[p.longitude,p.latitude]),geometry:[[5,50],[5.01,50]],routeVersion:1}}});
       sessions.push(s);
     }
     await db.selfReflection.create({data:{userId,sessionId:sessions[0].id,difficultyCategories:["roundabouts","distance"]}});
@@ -54,14 +60,37 @@ async function main(){
     assert.equal(status.complete,false);assert.equal(status.pointCount,32);
     const review={ownerId:userId,series:status.series,parked:true,focus:["roundabouts"]};
     await assert.rejects(service.reflect(userId,slug,review),/Complete all four/);
-    await db.practiceSession.update({where:{id:sessions[3].id},data:{completionKind:"COMPLETED"}});
+    const answer=(number,skills=[])=>({number,skills,parked:true,rating:skills.length?"practice":"good"});
+    const submit=(i,n,skills)=>learning.reviewPoints(userId,sessions[i].id,answer(n,skills));
+    await assert.rejects(learning.reviewPoints("other",sessions[0].id),/not found/);
+    await assert.rejects(submit(0,2),/order/);
+    await assert.rejects(learning.reviewPoints(userId,sessions[0].id,{...answer(1),parked:false}),/parked/);
+    await submit(3,1);
+    await assert.rejects(submit(3,2),/order/);
+    await db.practiceSession.update({where:{id:sessions[3].id},data:{completionKind:"COMPLETED",visitedPoints:25}});
     const ready=await get();assert.ok(ready.complete);assert.deepEqual(ready.steps[0].skills,["roundabouts","space"]);
     assert.doesNotMatch(JSON.stringify(ready),/longitude|latitude|geometry/);
     review.series=ready.series;
     const request={ownerId:userId,series:ready.series,parked:true,consent:true,requestKey:randomUUID()};
     const make=()=>service.generate(userId,slug,request);
     await assert.rejects(make(),/self-reflection/);assert.equal(calls,0);
-    await service.reflect(userId,slug,review);
+    await assert.rejects(service.reflect(userId,slug,review),/every numbered/);
+    const earlier=await db.practiceSession.create({data:{userId,routeId:sessions[0].routeId,
+      completedAt:new Date(Date.now()-60000),completionKind:"COMPLETED",completionPct:100,visitedPoints:25,routeSnapshot:sessions[0].routeSnapshot}});
+    assert.equal((await get()).steps[0].sessionId,earlier.id);
+    await Promise.all([submit(0,1,["roundabouts"]),submit(0,1,["roundabouts"])]);
+    assert.equal((await learning.reviewPoints(userId,sessions[0].id)).next.number,2);
+    for(let i=0;i<4;i++) for(let n=(i===0||i===3)?2:1;n<=(i===3?24:25);n++) {
+      const response=await submit(i,n,n===3?["roundabouts"]:[]);
+      assert.equal(response.answers.length,n);
+      assert.equal(response.next?.number,n<25?n+1:undefined);
+    }
+    const pending=await get();
+    assert.equal(pending.steps[0].sessionId,sessions[0].id);
+    assert.equal(pending.reviewed,false);assert.equal(pending.steps.reduce((n,s)=>n+s.answered,0),99);
+    await assert.rejects(make(),/self-reflection/);assert.equal(calls,0);
+    await submit(3,25);
+    const all=await get();assert.equal(all.reviewed,true);assert.equal(all.focus[0],"roundabouts");
     const r=await make();assert.equal(calls,2);assert.equal(r.snapshot.source,"PRIVATE_ROUTE_E");
     assert.deepEqual(r.snapshot.points[0],r.snapshot.points.at(-1));assert.deepEqual(r.matchedFocus,["roundabouts"]);
     assert.deepEqual(r.snapshot.points,r.snapshot.geometry);
@@ -93,8 +122,9 @@ async function main(){
     await db.centreDeparture.update({where:{centreId},data:{version:{increment:1}}});
     await assert.rejects(privateRoutes.getRoute(userId,r.id),/fresh source/);
     await db.subscription.update({where:{id:grant.id},data:{status:"EXPIRED"}});
+    await assert.rejects(learning.reviewPoints(userId,sessions[0].id),/trial/);
     await assert.rejects(privateRoutes.getRoute(userId,r.id),/active Basic/);
-    console.log("PASS: 32 synthetic locations, A-D completion, review, ranking, retry, private practice, feedback, regeneration, failed reroll, source and plan revocation.");
+    console.log("PASS: 100 ordered point reflections across A-D, 99/100 locked, 100/100 ready, retries, route generation, feedback, failed reroll, source and plan revocation.");
   }finally{
     await db.user.delete({where:{id:userId}});
     await db.plan.deleteMany({where:{id:userId}});

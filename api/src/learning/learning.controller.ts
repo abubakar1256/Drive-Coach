@@ -3,11 +3,21 @@ import { AuthenticatedRequest, JwtAuthGuard } from "../auth/auth.guard";
 import { CreatePracticeSessionDto, CreateReflectionDto, UpdatePracticeSessionDto, SaveDriveReviewDto } from "./dto/learning.dto";
 import { CreateTrackPointDto } from "./dto/track.dto";
 import { LearningService } from "./learning.service";
+import { PointReflectionDto } from "./point-reflections";
 
 @Controller()
 @UseGuards(JwtAuthGuard)
 export class LearningController {
   constructor(private readonly learning: LearningService) {}
+
+  @Get("practice-sessions/:id/points") @Header("Cache-Control","private, no-store")
+  points(@Req() req:AuthenticatedRequest,@Param("id") id:string) {
+    return this.learning.reviewPoints(req.user.sub,id);
+  }
+  @Post("practice-sessions/:id/points") @Header("Cache-Control","private, no-store")
+  answer(@Req() req:AuthenticatedRequest,@Param("id") id:string,@Body() dto:PointReflectionDto) {
+    return this.learning.reviewPoints(req.user.sub,id,dto);
+  }
 
   @Get("me/dashboard") dashboard(@Req() req: AuthenticatedRequest) { return this.learning.dashboard(req.user.sub); }
   @Get("me/favorites") favorites(@Req() req: AuthenticatedRequest) { return this.learning.listFavorites(req.user.sub); }

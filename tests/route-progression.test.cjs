@@ -62,8 +62,9 @@ test('Route D leads to the personal review even if other public routes exist',()
 test('Route E shows the review after four completions and only offers generation after saving',()=>{
   function render({paid=true,complete=true,reviewed=false,latestId=null,configured=true,locale='en',wait=null}={}){
     let i=0;
-    const state=[{wait,complete,reviewed,latestId,configured,steps:steps.map((s,j)=>({...s,letter:'ABCD'[j],done:complete||j<3,skills:['roundabouts']})),extra:[],focus:['roundabouts'],pointCount:32},'', ['roundabouts'],true,!reviewed,false,0,wait?.remainingMs??0,0];
+    const state=[{wait,complete,reviewed,latestId,configured,steps:steps.map((s,j)=>({...s,letter:'ABCD'[j],sessionId:'drive-'+j,total:25,answered:reviewed?25:8,done:complete||j<3,skills:['roundabouts']})),extra:[],focus:['roundabouts'],pointCount:32},'', ['roundabouts'],true,!reviewed,false,0,wait?.remainingMs??0,0];
     const component=load('app/centres/RouteEPanel.tsx',{
+      '../../lib/point-skills':load('lib/point-skills.ts'),
       react:{...React,useEffect:()=>{},useState:v=>[state[i++]??v,()=>{}],useRef:current=>({current})},
       '../../lib/clientSession':{},'./route-e.css':{},'../../lib/useLocale':{useCurrentLocale:()=>locale},
       'next/link':{__esModule:true,default:props=>React.createElement('a',props)}
@@ -72,7 +73,8 @@ test('Route E shows the review after four completions and only offers generation
   }
   assert.match(render({paid:false}),/Choose Basic/);
   assert.doesNotMatch(render({complete:false}),/Save reflection|Create Route E/);
-  assert.match(render(),/Save reflection/);assert.doesNotMatch(render(),/Create Route E/);
+  assert.match(render(),/Continue at point 9/);assert.match(render(),/drive-0#point-review/);
+  assert.doesNotMatch(render(),/Save reflection|Create Route E/);
   assert.match(render({reviewed:true}),/Create Route E/);
   const waiting=render({reviewed:true,latestId:'saved',wait:{reason:'cooldown',remainingMs:61000}});
   assert.match(waiting,/1:01/);
@@ -82,6 +84,37 @@ test('Route E shows the review after four completions and only offers generation
   assert.doesNotMatch(render({reviewed:true,configured:false}),/Create Route E/);
   const nl=render({reviewed:true,latestId:'saved',locale:'nl'});
   assert.match(nl,/Andere Route E maken/);assert.match(nl,/\/hometown\/saved/);assert.match(nl,/Rotondes/);
+});
+test('parked review saves exactly one visited point before advancing, resets answers and keeps failures retryable',async()=>{
+  const q={id:'s',centre:'alken',paid:true,total:25,visited:2,answers:[],next:{number:1,title:'Start'}};
+  const state=[q,false,null,[],false,false,0,null,false];
+  const calls=[];let i=0,fail=true;
+  const renderPoint=load('app/practice/PointReflection.tsx',{
+    react:{...React,useEffect:()=>{},useRef:current=>({current}),useState:value=>{
+      const k=i++;return [state[k],v=>state[k]=typeof v==='function'?v(state[k]):v];
+    }},
+    './point-reflection.css':{},'../../lib/point-skills':load('lib/point-skills.ts'),
+    '../../lib/localizeContent':load('lib/localizeContent.ts'),'../../lib/useLocale':{useCurrentLocale:()=>'en'},
+    'next/link':{__esModule:true,default:props=>React.createElement('a',props)},
+    '../../lib/clientSession':{authFetch:async(url,init)=>{
+      const data=JSON.parse(init.body);calls.push({url,data});
+      return {ok:!fail,json:async()=>({...q,answers:[data],next:{number:2,title:'Road waypoint 2'}})};
+    }}
+  }).default;
+  function nodes(v){return Array.isArray(v)?v.flatMap(nodes):v&&typeof v==='object'?[v,...nodes(v.props?.children)]:[];}
+  function render(){i=0;return nodes(renderPoint({sessionId:'s'}));}
+  const button=text=>render().find(n=>n.type==='button'&&JSON.stringify(n.props.children).includes(text));
+  assert.equal(button('Went well'),undefined);
+  render().find(n=>n.type==='input').props.onChange({target:{checked:true}});
+  button('Needs practice').props.onClick();
+  assert.ok(button('Submit & next').props.disabled);
+  button('Lane choice').props.onClick();
+  const submit=async()=>{button('Submit & next').props.onClick();await new Promise(resolve=>setImmediate(resolve));};
+  await submit();assert.equal(state[0].next.number,1);
+  fail=false;await submit();assert.equal(state[0].next.number,2);
+  assert.deepEqual(calls[1],{url:'/api/v1/practice-sessions/s/points',data:{number:1,rating:'practice',skills:['lanes'],parked:true}});
+  assert.equal(state[2],null);assert.deepEqual(state[3],[]);
+  assert.ok(button('Submit reflection').props.disabled);
 });
 test('the Google directions action belongs to the selected route', () => {
   const utils = load('lib/route-utils.ts');
@@ -122,6 +155,7 @@ test('actual practice handlers retain confirmed next-step after reflection, but 
         '../../lib/route-progression': helpers,
         './GoogleMapsLinks': {__esModule: true, default: () => null},
         './GpsConsentDialog': {__esModule: true, default: () => null},
+        '../practice/PointReflection':{__esModule:true,default:()=>null},
         './DrivePreparation': {__esModule: true, default: () => null},
         'next/link': {__esModule: true, default: props => React.createElement('a', props)},
         './NextRoutePrompt': {__esModule: true, default: promptComponent},
