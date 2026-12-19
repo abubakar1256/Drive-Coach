@@ -39,9 +39,9 @@ export default function DrivePreparation({ active, feedback, paid }: { active: b
   }
 
   return <section className="drive-preparation" aria-label={nl ? "Voorbereiding en GPS-feedback" : "Driving preparation and GPS feedback"}>
-    <details open={!active}>
+    {!active && <details open>
       <summary>
-        <span>{nl ? "01 · VOORBEREIDEN" : "01 · PREPARE"}</span>
+        <span>{nl ? "VOORBEREIDEN" : "PREPARE"}</span>
         <strong>{nl ? "Veilig geparkeerd klaar voor vertrek" : "Ready, focused, safely parked"}</strong>
         <small>{checked.length}/{checks.length} {nl ? "voorbereidingspunten" : "preparation checks"}</small>
       </summary>
@@ -58,9 +58,9 @@ export default function DrivePreparation({ active, feedback, paid }: { active: b
       {voice && <small role="status">{voice === "played"
         ? (nl ? "Voorbereidingsherinnering afgespeeld." : "Preparation reminder played.")
         : (nl ? "Gesproken begeleiding is niet beschikbaar in deze browser." : "Voice is unavailable in this browser.")}</small>}
-    </details>
+    </details>}
     {active && <div className={`drive-live-feedback ${feedback?.status === "possible_deviation" ? "is-caution" : ""}`}>
-      <span className="small-label">{nl ? "02 · GPS-OBSERVATIE" : "02 · GPS OBSERVATION"}</span>
+      <span className="small-label">{nl ? "GPS-OBSERVATIE" : "GPS OBSERVATION"}</span>
       <strong role="status">{status}</strong>
       <div><span>{nl ? "Geschatte snelheid" : "Estimated speed"}</span><b>{feedback?.speedKph == null ? "—" : Math.round(feedback.speedKph)} km/h</b></div>
       <small>{nl ? "Betrouwbaarheid" : "Confidence"}: {feedback && feedback.status !== "weak_signal"
