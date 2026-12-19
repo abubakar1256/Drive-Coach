@@ -1,0 +1,113 @@
+.guided-route {
+  --pine: #103e34;
+  --jade: #11765c;
+  --edge: #dce9e2;
+  --muted: #506b63;
+  margin: 20px auto 0;
+  max-width: 1240px;
+  color: var(--pine);
+}
+.guide-heading, .guide-stats, .guide-stats span, .guide-title-row, .guide-tools, .guide-intro li {
+  display:flex; align-items:center; gap:12px;
+}
+.guide-heading, .guide-title-row, .guide-tools { justify-content:space-between; flex-wrap:wrap }
+.guide-heading { margin-bottom:24px }
+.guided-route .guide-heading h1 { font-size:clamp(32px,4vw,46px); letter-spacing:-.045em; margin:0; line-height:1.1 }
+.guide-heading h1 span { color:var(--jade); font-weight:500 }
+.guide-stats { gap:22px; font-size:14px; font-weight:600; flex-wrap:wrap }
+.guide-stats span { gap:6px }
+.guide-stats svg { width:19px; height:19px; fill:none; stroke:var(--jade); stroke-width:1.7; stroke-linecap:round }
+.guide-preview, .guided-layout { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(370px,1fr); align-items:start; gap:24px }
+.guide-preview, .route-workspace .guided-controls {
+  background:white; border:1px solid var(--edge); border-radius:24px;
+  box-shadow:0 12px 45px #0b3c2c09; overflow:hidden;
+}
+.guide-preview { align-items:stretch; gap:0; grid-template-columns:1fr 1fr }
+.guide-intro, .guide-access { padding:clamp(28px,4vw,64px); display:flex; flex-direction:column; justify-content:center }
+.guide-intro { color:white; background:linear-gradient(118deg,#103d34,#10654f); position:relative; isolation:isolate; overflow:hidden }
+.guide-intro svg { position:absolute; right:-4%; bottom:-4%; height:108%; opacity:.15; z-index:-1 }
+.guide-intro svg path:last-child { stroke:#fff; fill:none }
+.guide-intro h2, .guide-access h2, .guide-access .route-trial-card h3, .guided-controls .guide-title-row h2 {
+  margin:0; font-size:clamp(24px,2.3vw,32px); letter-spacing:-.035em; line-height:1.15; color:inherit;
+}
+.guide-intro ol, .guide-steps { list-style:none; padding:0; margin:28px 0 0 }
+.guide-intro li { position:relative; font-weight:600; gap:16px }
+.guide-intro li+li { margin-top:20px }
+.guide-intro li span, .guide-steps li span, .guide-point button {
+  display:grid; place-items:center; width:36px; height:36px; border-radius:50%; flex:none;
+}
+.guide-intro li span { background:#235a4b; border:1px solid #ffffff66; font-size:14px }
+.guide-intro li:first-child span { background:#fff; color:var(--pine) }
+.guide-intro li+li::before { content:""; position:absolute; bottom:100%; left:18px; height:20px; border-left:1px dashed #ffffff80 }
+.guide-access { gap:14px; min-width:0 }
+.guide-access .route-trial-card { display:grid; gap:16px; padding:0; margin:0; background:none; border:0; box-shadow:none }
+.guide-access .route-trial-card p, .guide-access p, .guided-controls > p, .guide-more > p, .guide-point p, .guide-note {
+  color:var(--muted); margin:0; font-size:15px; line-height:1.6;
+}
+.guide-access .route-trial-card .small-label { color:var(--jade) }
+.guided-route .guide-note { margin:18px 0; font-size:13px }
+.guided-layout > * { min-width:0 }
+.guide-side { grid-column:2; grid-row:1 }
+.guided-layout .route-detail-map { grid-row:1; grid-column:1; overflow:hidden }
+.guide-side, .guided-controls, .guided-layout #route-map { scroll-margin:112px 0 30px }
+.guided-layout .mapbox-shell { height:clamp(310px,49vh,570px) }
+.guided-layout .route-map-tall { height:280px; min-height:0; display:grid; place-items:center; padding:22px }
+.guide-point { display:flex; padding:18px 22px; gap:16px; align-items:center }
+.guide-point div { flex:1 }
+.guide-point small { display:block; color:var(--jade); font-weight:700; margin-bottom:4px }
+.guide-point p { font-size:13px; margin-top:4px }
+.guide-point button { color:var(--jade); font-size:20px; background:#f2f9f5; border:1px solid var(--edge); cursor:pointer; width:42px; height:42px }
+.guide-point button:hover:enabled { background:#deefe6 }
+.guide-more { border-top:1px solid var(--edge); font-size:14px }
+.guide-more summary { padding:14px 0; color:var(--jade); cursor:pointer; font-weight:700; line-height:1.45 }
+.route-detail-map > .guide-more { margin:0 22px }
+.guide-more .detail-point-list { max-height:300px; overflow:auto }
+.guided-layout .guided-controls { display:flex; flex-direction:column; gap:16px; padding:clamp(18px,2.1vw,32px); margin:0 }
+.guide-steps { display:flex; margin:0 0 4px; padding-bottom:20px; border-bottom:1px solid var(--edge) }
+.guide-steps li { flex:1; position:relative; display:grid; justify-items:center; gap:7px; font-size:12px; color:var(--muted); font-weight:600 }
+.guide-steps li span { background:#f3f7f4; width:30px; height:30px; font-size:13px; border:1px solid var(--edge) }
+.guide-steps li+li::before { content:""; position:absolute; top:15px; right:calc(50% + 20px); width:calc(100% - 40px); height:2px; background:var(--edge) }
+.guide-steps li[aria-current], .guide-steps .done { color:var(--jade); font-weight:800 }
+.guide-steps li[aria-current] span { background:var(--jade); color:white; box-shadow:0 0 0 4px #e3f5ea }
+.guide-steps .done span { background:#dff4e9 }
+.guided-controls .guide-title-row h2 { font-size:26px; outline:none }
+.guided-controls .route-navigation-actions { display:grid; gap:10px; grid-template-columns:1fr; margin:0 }
+.guided-controls .google-maps-button, .guided-controls .button-full, .guided-controls .start-practice-button {
+  display:flex; align-items:center; justify-content:center; gap:8px; padding:14px 16px; min-height:50px; border-radius:13px;
+  font-weight:700; text-align:center; font-size:15px; line-height:1.35; white-space:normal;
+}
+.guided-controls .google-maps-button { background:var(--jade); color:white }
+.guided-controls .route-start-actions .google-maps-button { background:#f5faf7; color:var(--pine); border:1px solid #c9dfd4 }
+.guided-controls .route-start-actions .waze-start-button { background:#f4f9fc; border-color:#cee3ee; color:#154659 }
+.guided-controls .google-maps-button:hover { filter:brightness(.96) }
+.guided-controls > small { font-size:13px; line-height:1.55; color:var(--muted) }
+.guide-tools a, .guide-text, .guided-route .guide-tools button {
+  border:0; font:inherit; font-weight:700; color:var(--jade); background:transparent; cursor:pointer;
+  font-size:14px; padding:5px 0; min-height:36px; align-self:flex-start;
+}
+.guided-route .guide-tools button { width:auto; display:flex; align-items:center; gap:6px }
+.guided-controls .guide-more:last-child:not([open]) { margin-bottom:-12px }
+.guided-controls .practice-progress-panel { margin:0 }
+@media (max-width:900px) {
+  .guided-layout { display:flex; flex-direction:column; align-items:stretch; gap:16px }
+  .guided-layout .route-detail-map { position:static; width:100% }
+  .guide-heading { flex-direction:column; align-items:flex-start }
+  .guide-preview { display:flex; flex-direction:column-reverse }
+  .guide-intro, .guide-access { padding:26px }
+  .guide-intro li+li { margin-top:14px }
+  .guide-intro li+li::before { height:14px }
+  .guide-intro ol { margin-top:20px }
+}
+@media (max-width:520px) {
+  .route-page .nav .brand { white-space:nowrap; font-size:17px; gap:6px }
+  .route-page .nav .brand-mark { flex-shrink:0; width:28px; height:28px }
+  .route-page .route-detail .back-link { margin-bottom:0 }
+  .guided-route .guide-note { padding-right:38px }
+  .guide-stats { gap:12px; font-size:12px }
+  .guide-stats svg { width:16px }
+  .guide-heading { margin-bottom:16px }
+  .guide-steps li { font-size:11px }
+  .guide-point { gap:10px; padding:14px }
+  .guided-layout .mapbox-shell { height:340px }
+  .guide-side, .guided-controls, .guided-layout #route-map { scroll-margin-top:86px }
+}

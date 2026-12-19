@@ -125,6 +125,21 @@ test('the Google directions action belongs to the selected route', () => {
   assert.match(html, /destination=50.05%2C5.01/);
   assert.doesNotMatch(html, /Route B/);
 });
+test('start options and driving directions never appear together in the guided panels', () => {
+  const links = load('lib/route-utils.ts').routeNavigationLinks([{latitude: 50, longitude: 5}, {latitude: 50.05, longitude: 5.01}]);
+  for (const language of ['en', 'nl']) {
+    const component = load('app/routes/GoogleMapsLinks.tsx', {'../../lib/useLocale': {useCurrentLocale: () => language}}).default;
+    const render = mode => renderToStaticMarkup(React.createElement(component, {links, mode}));
+    const start = render('start'), drive = render('drive');
+    assert.match(start, /Waze/);
+    assert.match(start, /Google Maps/);
+    assert.doesNotMatch(start, /destination=50.05%2C5.01/);
+    assert.match(drive, /destination=50.05%2C5.01/);
+    assert.match(drive, language === 'nl' ? /Routebeschrijving/ : /Get directions/);
+    assert.doesNotMatch(drive, /Waze/);
+    assert.equal(drive.match(/<a /g).length, 1);
+  }
+});
 test('route conversion never combines centre fallback routes or stale geometry', () => {
   const {routeToCentre} = load('lib/api.ts', {'./data': {}, './clientSession': {}});
   const fallback = {routeCoordinates: [[99, 99]], roadGeometry: [[99, 99]], routePoints: [{title: 'other route'}]};

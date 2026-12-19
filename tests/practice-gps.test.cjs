@@ -36,7 +36,11 @@ function harness(options={}){
  let tree;
  function render(){cursor=0;refCursor=0;effects=[];tree=loaded.exports.default({routeLabel:'Route A',nextRoute:null,centreSlug:'alken',paidCentreAccess:false,practiceReady:options.practiceReady!==false,routeId:'route-a',routeSlug:'alken-a',onPositionUpdate:p=>positions.push(p),onTrackingChange:v=>tracking.push(v)});return tree;}
  render();
- return {calls,watches,cleared,tracking,positions,render,runEffects:()=>effects.forEach(fn=>fn()),dialog:()=>nodes(tree).find(n=>n.type===Dialog).props,button:label=>nodes(tree).find(n=>n.type==='button'&&text(n).includes(label)),text:()=>text(tree),progress:()=>nodes(tree).find(n=>n.type==='progress').props.value,restore:()=>{global.window=oldWindow;global.fetch=oldFetch;if(oldNavigator)Object.defineProperty(global,'navigator',oldNavigator);else delete global.navigator;}};
+ if(!options.arrival){
+  nodes(tree).find(n=>n.type==='button'&&text(n).includes('at the start')).props.onClick();
+  render();
+ }
+ return {calls,watches,cleared,tracking,positions,render,runEffects:()=>effects.forEach(fn=>fn()),dialog:()=>nodes(tree).find(n=>n.type===Dialog).props,button:label=>nodes(tree).find(n=>n.type==='button'&&text(n).includes(label)),text:()=>text(tree),progress:()=>nodes(tree).find(n=>n.type==='progress')?.props.value??0,restore:()=>{global.window=oldWindow;global.fetch=oldFetch;if(oldNavigator)Object.defineProperty(global,'navigator',oldNavigator);else delete global.navigator;}};
 }
 test('Start opens consent first; cancel performs no session or location request',()=>{
  const h=harness();try{h.button('Start practice').props.onClick();h.render();assert.equal(h.dialog().open,true);assert.equal(h.calls.length,0);assert.equal(h.watches.length,0);h.dialog().onClose();h.render();assert.equal(h.dialog().open,false);assert.equal(h.calls.length,0);}finally{h.restore();}
@@ -69,7 +73,7 @@ test('weak, stale and impossible GPS never move the practice map or claim a reli
 test('an active recording gives a navigation next step, and ending without driving never claims completion',async()=>{
  const h=harness();try{
   h.button('Start practice').props.onClick();h.render();h.dialog().onWithoutGps();await flush();h.render();
-  assert.match(h.text(),/Now open your navigation/);assert.match(h.text(),/route guidance has not/);assert.match(h.text(),/Browser GPS may pause/);
+  assert.match(h.text(),/Follow your route/);assert.match(h.text(),/Open Google Maps and tap Start/);assert.match(h.text(),/Browser GPS may pause/);
   assert.equal(h.button('Complete practice'),undefined);
   h.button('End practice').props.onClick();await flush();h.render();assert.match(h.text(),/full route has not been followed/);assert.equal(h.progress(),0);
  }finally{h.restore();}
@@ -100,5 +104,20 @@ test('a late restore response cannot overwrite a session just started by the use
   h.runEffects();await flush();h.button('Start practice').props.onClick();h.render();h.dialog().onWithoutGps();await flush();h.render();
   resolve([{id:'stale-session',routeId:'route-a',completedAt:null,completionPct:77,recordingEligible:true}]);await flush();h.render();assert.equal(h.progress(),0);assert.doesNotMatch(h.text(),/active practice session has been restored/);
   h.button('End practice').props.onClick();await flush();assert.equal(h.calls.at(-1).url,'/api/v1/practice-sessions/test-session');
+ }finally{h.restore();}
+});
+
+test('arrival and setup stay separate from location consent and recording',()=>{
+ const h=harness({arrival:true});
+ try{
+  assert.match(h.text(),/Get to the start point/);
+  assert.equal(h.button('Start practice'),undefined);
+  h.button('at the start').props.onClick();h.render();
+  assert.ok(h.button('Start practice'));
+  assert.equal(h.button('End practice'),undefined);
+  h.button('Directions to the start').props.onClick();h.render();
+  assert.equal(h.button('Start practice'),undefined);
+  assert.equal(h.calls.length,0);
+  assert.equal(h.watches.length,0);
  }finally{h.restore();}
 });
