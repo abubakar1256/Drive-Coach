@@ -23,6 +23,7 @@ function harness(options={}){
   react:{...React,useEffect:fn=>effects.push(fn),useRef:initial=>{const i=refCursor++;return refs[i]??=( {current:initial} );},useState:initial=>{const i=cursor++;if(!(i in states))states[i]=initial;return [states[i],value=>states[i]=typeof value==='function'?value(states[i]):value];}},
   'next/navigation':{useRouter:()=>({push:()=>{}})},
   'next/link':{__esModule:true,default:props=>React.createElement('a',props)},
+  '../practice/PointReflection':{__esModule:true,default:()=>null},
   './DrivePreparation':{__esModule:true,default:()=>null},
   '../../lib/clientSession':{authFetch:async(url,init)=>{calls.push({url,options:init});return {ok:true,json:async()=>url.endsWith('/me/practice-sessions')?(options.resumeSessions??[]):url.endsWith('/track')?{completionPct:23}:{id:'test-session',routeId:'route-a',completionPct:0}};}},
   '../../lib/i18n':{isLocale:()=>true},

@@ -12,6 +12,7 @@ import { BillingService } from "../billing/billing.service";
 import { buildDriveReport, gpsObservation, reviewItems } from "./drive-report";
 import { PersonalizedPracticeService } from "./personalized-practice.service";
 import { coverageFingerprint } from "./personalization-policy";
+import { appendPoint, pointAnswers, type PointReflectionDto } from "./point-reflections";
 import { durationIssues, geometryIssues } from "../routes/route-quality";
 
 type Row = Record<string, any>;
@@ -60,6 +61,32 @@ export class LearningService {
   async listSessions(userId: string) {
     const rows = await this.query('SELECT (jsonb_typeof(ps."routeSnapshot") = \'object\') AS "recordingEligible", ps."id", ps."routeId", ps."startedAt", ps."completedAt", ps."completionKind", ps."durationSec", ps."completionPct", ps."notes", r."slug", r."name", c."name" AS "centreName", sr."speedCompliance", sr."rightOfWayConfidence", sr."roundaboutConfidence", sr."laneChangeConfidence", sr."observedSpeedKph", sr."speedLimitKph", sr."flaggedSpeeding", sr."missedRightOfWay" FROM "PracticeSession" ps JOIN "Route" r ON r."id" = ps."routeId" JOIN "ExamCentre" c ON c."id" = r."centreId" LEFT JOIN "SelfReflection" sr ON sr."sessionId" = ps."id" WHERE ps."userId" = $1 ORDER BY ps."createdAt" DESC', userId);
     return rows.map((row) => ({ ...this.sessionShape(row), recordingEligible: row.recordingEligible === true && !row.completedAt }));
+  }
+
+  async reviewPoints(userId:string,id:string,body?:PointReflectionDto) {
+    return this.prisma.$transaction(async tx=>{
+      if(body) await tx.$queryRawUnsafe('SELECT "id" FROM "PracticeSession" WHERE "id"=$1 AND "userId"=$2 FOR UPDATE',id,userId);
+      const session=await tx.practiceSession.findFirst({where:{id,userId},include:{route:{include:{
+        centre:{select:{slug:true}},points:{orderBy:{sequence:"asc"}}
+      }}}});
+      if(!session) throw new NotFoundException("Practice session not found");
+      const access=await this.routeAccess.requireAccess(userId,session.routeId);
+      const snap=session.routeSnapshot as Prisma.JsonObject|null;
+      const {route}=session,total=route.points.length;
+      if(!snap || !total || !Array.isArray(snap.points) || snap.points.length!==total ||
+         snap.routeFingerprint!==coverageFingerprint(route))
+        throw new ConflictException("The route has changed. Start a new drive for this version.");
+      const visited=Math.min(session.visitedPoints,total);
+      const saved=pointAnswers(snap.pointReflections,visited,total);
+      const answers=body?appendPoint(saved,visited,body):saved;
+      if(answers!==saved) await tx.practiceSession.update({where:{id},data:{
+        routeSnapshot:{...snap,pointReflections:answers,pointsReviewed:answers.length===total,
+          lastPointReviewAt:answers[answers.length-1].savedAt} as Prisma.InputJsonObject
+      }});
+      const current=answers.length<visited ? route.points[answers.length] : null;
+      return {id,centre:route.centre.slug,paid:access.premium,completed:session.completionKind==="COMPLETED",
+        total,visited,answers,next:current?{number:answers.length+1,title:current.title}:null};
+    });
   }
 
   async driveReport(userId: string, id: string) {
@@ -188,7 +215,7 @@ export class LearningService {
     const savedDurationIssues = durationIssues(old?.durationSec);
     const savedDriving = publishedDrivingResult({ valid: !savedDurationIssues.length, issues: savedDurationIssues, durationSec: old?.durationSec, distanceM: old?.distanceM, coordinates: old?.geometry }, access.route);
     if(!old||!Array.isArray(old.geometry)||!savedDriving.valid||geometryIssues(old.geometry).length||old.routeVersion!==access.route.version||old.routeFingerprint!==coverageFingerprint({...access.route,points}))throw new ConflictException("This saved version needs a fresh check, or predates versioned practice. Open the current route to start a newly checked session; your old report is preserved.");
-    const {coachingReview,seriesReflection,...snapshot}=old;
+    const {coachingReview,seriesReflection,pointReflections,pointsReviewed,lastPointReviewAt,...snapshot}=old;
     return this.prisma.$transaction(async tx=>{
       await tx.$executeRawUnsafe("SELECT pg_advisory_xact_lock(hashtext($1))",`practice:${userId}:${previous.routeId}`);
       if(await tx.practiceSession.findFirst({where:{userId,routeId:previous.routeId,completedAt:null}}))throw new ConflictException("End the active practice for this route before repeating a saved drive");

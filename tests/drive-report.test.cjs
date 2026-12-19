@@ -14,6 +14,7 @@ const flush=()=>new Promise(r=>setImmediate(r));
 function harness(report=fixture,options={}){
  const states=[report,{source:'self',ratings:{},notes:''},'', '',false,false,'overview'];let cursor=0,tree,calls=[];
  const component=load('app/practice/DriveReport.tsx',{
+  './PointReflection':{__esModule:true,default:()=>null},
   react:{...React,useEffect:()=>{},useRef:()=>({current:0}),useState:init=>{const i=cursor++;if(!(i in states))states[i]=init;return[states[i],v=>states[i]=typeof v==='function'?v(states[i]):v];}},
   'next/link':{__esModule:true,default:props=>React.createElement('a',props)},
   'next/navigation':{useRouter:()=>({replace:()=>{}})},

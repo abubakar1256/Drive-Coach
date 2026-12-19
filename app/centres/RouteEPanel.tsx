@@ -6,15 +6,10 @@ import {authFetch} from "../../lib/clientSession";
 import {useCurrentLocale} from "../../lib/useLocale";
 import "./route-e.css";
 
-const labels:Record<string,[string,string]>={
-  roundabouts:["Roundabouts","Rotondes"],junctions:["Junctions","Kruispunten"],lanes:["Lane choice","Rijstrookkeuze"],
-  priority:["Priority","Voorrang"],speed:["Speed","Snelheid"],observation:["Observation","Kijkgedrag"],
-  vulnerable:["Cyclists and pedestrians","Fietsers en voetgangers"],merging:["Merging","Invoegen"],space:["Distance","Afstand"],
-  control:["Vehicle control","Voertuigbeheersing"],parking:["Manoeuvres","Manoeuvres"],signs:["Signs","Verkeersborden"]
-};
+import {labels} from "../../lib/point-skills";
 type Series={
   wait?:{reason:"cooldown"|"allowance";remainingMs:number}|null;
-  series:string;ownerId:string;steps:{letter:string;slug:string;done:boolean;skills:string[]}[];
+  series:string;ownerId:string;steps:{letter:string;slug:string;done:boolean;sessionId:string|null;answered:number;total:number;skills:string[]}[];
   reviewed:boolean;complete:boolean;focus:string[];extra:string[];pointCount:number;configured:boolean;latestId:string|null;
 };
 const API=process.env.NEXT_PUBLIC_API_URL??"/api/v1";
@@ -94,15 +89,17 @@ export default function RouteEPanel({slug,paid,checking}:{slug:string;paid:boole
     <header><div><span className="eyebrow">{nl?"Persoonlijke oefening":"Personal practice"}</span>
       <h3 id="extra-title">{nl?"Route E op jouw maat":"Route E for you"}</h3></div>
       {data&&<strong>{data.steps.filter(s=>s.done).length} / 4 {nl?"voltooid":"complete"}</strong>}</header>
-    <p>{nl?"A–D blijven vast. Voltooi ze alle vier, blik terug en kies daarna telkens een andere Route E.":"Routes A–D stay fixed. Complete all four, reflect on your drives, then change Route E whenever you want more practice."}</p>
+    <p>{nl?"A–D blijven vast. Voltooi de vier ritten met GPS en beantwoord voor elk genummerd punt de zelfreflectie wanneer je veilig geparkeerd staat.":"Complete the four fixed routes with GPS. Once safely parked, review every numbered point to unlock Route E."}</p>
     {checking||paid&&!data&&!error?<p role="status">{nl?"Voortgang laden…":"Loading progress…"}</p>:!paid?
       <Link href="/#pricing">{nl?"Kies Basic voor dit centrum of Premium":"Choose Basic for this centre or Premium"} →</Link>:data&&<>
-      <div className="series-steps">{data.steps.map(step=><Link key={step.letter} href={"/routes/"+step.slug}>
-        <strong>Route {step.letter} {step.done?"✓":"→"}</strong>
-        <small>{step.done?step.skills.map(skill).join(" · ")||(nl?"Voltooid":"Completed"):(nl?"Nog te rijden":"To practise")}</small>
+      <div className="series-steps">{data.steps.map(step=><Link key={step.letter} href={step.done&&step.sessionId?"/practice/"+step.sessionId+"#point-review":"/routes/"+step.slug}>
+        <strong>Route {step.letter} {step.done && step.answered===step.total?"✓":"→"}</strong>
+        <small>{step.answered} / {step.total} {nl?"beantwoord":"reviewed"}</small>
+        <small>{!step.done?(nl?"Nog te rijden":"To practise"):step.answered<step.total?(nl?"Ga verder met punt ":"Continue at point ")+(step.answered+1):step.skills.map(skill).join(" · ")||(nl?"Voltooid":"Completed")}</small>
       </Link>)}</div>
-      {!data.complete?<p>{nl?"Alleen volledige ritten met GPS-registratie in Drive Coach tellen mee. Een rit stoppen of Google Maps openen is niet genoeg.":"Only completed drives tracked by Drive Coach count. Ending early or opening Google Maps alone won’t count."}</p>:<>
-        {data.latestId&&<Link className="route-action route-action-maps" href={"/hometown/"+data.latestId}>{nl?"Open je laatste Route E":"Open your latest Route E"} →</Link>}
+      {data.latestId&&<Link className="route-action route-action-maps" href={"/hometown/"+data.latestId}>{nl?"Open je laatste Route E":"Open your latest Route E"} →</Link>}
+      {!data.complete?<p>{nl?"Alleen volledige ritten met GPS-registratie in Drive Coach tellen mee. Een rit stoppen of Google Maps openen is niet genoeg.":"Only completed drives tracked by Drive Coach count. Ending early or opening Google Maps alone won’t count."}</p>:!data.reviewed?
+        <p>{nl?"Open een rit hierboven om de resterende punten te beoordelen.":"Open a drive above to review the remaining points."}</p>:<>
         {data.extra.length>0&&<p>{nl?"Laatste feedback op E":"Latest feedback on E"} · {data.extra.map(skill).join(", ")}</p>}
         {editing?<fieldset disabled={busy}><legend>{nl?"Zelfreflectie · Wat wil je verder oefenen?":"Self-reflection · What would you like to practise?"}</legend>
           <p>{nl?"Pas je selectie aan. Laat alles leeg voor een algemene oefenrit.":"Adjust the highlighted skills or leave them blank for general practice."}</p>

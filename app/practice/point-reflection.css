@@ -1,0 +1,19 @@
+.point-review {padding:clamp(16px,3vw,26px); margin:16px 0; border:1px solid #b0d8cd; border-radius:20px; background:linear-gradient(145deg,#effaf5,white); color:#143f35; scroll-margin-top:120px; overflow-wrap:anywhere}
+.point-review header,.point-options,.point-park {display:flex;align-items:center; gap:8px;flex-wrap:wrap}
+.point-review header {justify-content:space-between; font-size:1rem}
+.point-review header span {font-variant-numeric:tabular-nums; background:#d4f0e4; padding:5px 11px; border-radius:24px}
+.point-review progress {width:100%;height:8px;accent-color:#08765c;margin:14px 0 8px}
+.point-review h3 {font-size:1.2rem;line-height:1.35;margin:8px 0}
+.point-review p,.point-review li,.point-review summary {line-height:1.5;font-size:.92rem; color:#36564f;margin:12px 0}
+.point-review fieldset {min-width:0;border:0;padding:0;margin:12px 0}
+.point-review legend,.point-review a,.point-review summary {font-weight:700}
+.point-review summary,.point-review button {cursor:pointer}
+.point-review .point-park {margin:15px 0;flex-wrap:nowrap}
+.point-review .point-park input {width:20px;height:20px;accent-color:#08765c;flex-shrink:0}
+.point-options {margin-top:12px}
+.point-options button,.point-review .point-later {font:inherit;font-size:.9rem;min-height:44px;padding:8px 13px;border:1px solid #a5cbbf;background:white;color:#143f35;border-radius:16px}
+.point-options button[aria-pressed=true] {background:#106b55;color:white;border-color:#106b55}
+.point-review .button,.point-review .point-later {width:100%;margin-top:14px}
+.point-review button:disabled,.point-review fieldset:disabled button {opacity:.55;cursor:default}
+.point-review [role=alert] {color:#9d301a}
+.point-review ol {max-height:180px;overflow:auto;padding-left:28px}

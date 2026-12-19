@@ -4,8 +4,9 @@ The centre catalogue uses its existing published order (creation time, then ID).
 
 ## Learner flow
 
-1. Complete A–D at one centre, in any order. The first server-confirmed completion for each current route fingerprint counts. Ending a session early, a client percentage or external navigation alone cannot certify completion.
-2. Open the centre's `#route-e` section. Review reported difficulties and checklist feedback. Select focus areas or save an empty selection for general practice. The series review is attached to the last qualifying session without replacing the drive's original reflection.
+1. Complete A–D at one centre, in any order. Each route needs one GPS-completed drive with an answer for every numbered point on the current version. A fully reviewed repeat also qualifies. Ending early or opening external directions alone cannot certify completion.
+2. Once safely parked, pause tracking or end the drive. Review visited points in order. Submit saves one answer against that session, then advances to the next visited point. Reopen a completed report from the centre to resume. The first fully reviewed completion per route supplies the suggested focus, weighted by repeated difficulties. Learners can edit their overall focus later.
+   The last submission can also request Route E when eligible. If routing is paused, the learner can still save all answers. Old reports and previously saved Route E drives remain available under existing access and expiry rules.
 3. While parked, create Route E. The server checks Basic for this centre or Premium, the current series, and the reviewed start and passage records. Centres without enough reviewed content cannot generate a drive. Existing admin access remains unchanged.
 4. Open the private drive, repeat it, or choose Change Route E at the centre. Newer E feedback contributes to the next selection until the learner edits the review again. A failed request leaves existing drives intact.
 

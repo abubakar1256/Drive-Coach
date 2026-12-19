@@ -10,7 +10,7 @@ export default function NextRoutePrompt({ routeLabel, nextRoute, centreSlug, pai
   const nl = useCurrentLocale() === "nl";
   if (routeLabel==="Route D") return <div className="unlock-card">
     <strong>{completed ? (nl?"Route D voltooid · ":"Route D completed · ") : ""}Route E</strong>
-    <p>{nl?"Voltooi A–D en vul je zelfreflectie in voor een persoonlijke oefenroute.":"Complete A–D and review your drives to create your personal practice route."}</p>
+    <p>{nl?"Voltooi A–D en vul voor elk genummerd punt je zelfreflectie in zodra je veilig geparkeerd staat.":"Complete A–D and review each numbered point while parked to unlock your personalised drive."}</p>
     <Link className="google-maps-button" href={`/centres/${centreSlug}#route-e`}>{nl?"Bekijk je voortgang":"Review progress"} →</Link>
   </div>;
   if (!nextRoute) return <div className="unlock-card"><strong>{completed ? `${routeLabel} · ${nl ? "Voltooid" : "Completed"}` : routeLabel}</strong><p>{nl ? "Dit is de laatste gepubliceerde route van dit centrum." : "This is the last published route at this centre."}</p><Link className="google-maps-button" href={`/centres/${centreSlug}`}>{nl ? "Terug naar centrum" : "Back to centre"} →</Link></div>;
