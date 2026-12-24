@@ -1,0 +1,15 @@
+.route-reflection { scroll-margin-top:110px; display:grid; gap:16px; padding:20px; border:1px solid #cde4d8; border-radius:18px; background:white; color:#123d33; }
+.route-reflection fieldset { padding:0; border:0; min-width:0; display:grid; gap:14px; margin:0; }
+.route-reflection legend { font-weight:700; margin-bottom:12px; }
+.route-reflection .reflect-park { display:flex; align-items:center; gap:10px; background:#eef8f2; padding:12px; font-size:14px; border-radius:12px; }
+.route-reflection .reflect-park input { accent-color:#126c57; width:18px; height:18px; flex-shrink:0; }
+.route-reflection fieldset:disabled { opacity:.6 }
+.route-reflection .reflection-choice-grid, .route-reflection .reflection-option-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(125px,100%),1fr)); gap:8px; }
+.route-reflection .reflection-choice, .route-reflection .reflection-option { min-width:0; border:1px solid #d6e7dd; border-radius:12px; background:white; padding:10px; font:inherit; font-size:14px; color:#164c3d; min-height:44px; cursor:pointer; overflow-wrap:anywhere; }
+.route-reflection button.is-selected { background:#e0f6eb; border-color:#11775d; color:#104b39; }
+.route-reflection summary { color:#116348; padding-block:10px; cursor:pointer; font-weight:600; }
+.route-reflection textarea { margin-top:10px; padding:12px; width:100%; border:1px solid #cde4d8; border-radius:10px; font:inherit; }
+.route-reflection .button:disabled { opacity:.55; cursor:not-allowed }
+.route-reflection p, .route-reflection h4 { margin:0 }
+.route-reflection a:not(.button) { color:#116348; text-decoration:underline; }
+@media(max-width:500px){.route-reflection{padding:12px}.route-reflection .reflection-choice-grid,.route-reflection .reflection-option-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}

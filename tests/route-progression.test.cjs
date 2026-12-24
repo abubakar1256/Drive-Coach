@@ -62,7 +62,7 @@ test('Route D leads to the personal review even if other public routes exist',()
 test('Route E shows the review after four completions and only offers generation after saving',()=>{
   function render({paid=true,complete=true,reviewed=false,latestId=null,configured=true,locale='en',wait=null}={}){
     let i=0;
-    const state=[{wait,complete,reviewed,latestId,configured,steps:steps.map((s,j)=>({...s,letter:'ABCD'[j],sessionId:'drive-'+j,total:25,answered:reviewed?25:8,done:complete||j<3,skills:['roundabouts']})),extra:[],focus:['roundabouts'],pointCount:32},'', ['roundabouts'],true,!reviewed,false,0,wait?.remainingMs??0,0];
+    const state=[{wait,complete,reviewed,latestId,configured,steps:steps.map((s,j)=>({...s,letter:'ABCD'[j],sessionId:'drive-'+j,reflected:reviewed,done:complete||j<3,skills:['roundabouts']})),extra:[],focus:['roundabouts'],pointCount:32},'', ['roundabouts'],true,!reviewed,false,0,wait?.remainingMs??0,0];
     const component=load('app/centres/RouteEPanel.tsx',{
       '../../lib/point-skills':load('lib/point-skills.ts'),
       react:{...React,useEffect:()=>{},useState:v=>[state[i++]??v,()=>{}],useRef:current=>({current})},
@@ -72,8 +72,10 @@ test('Route E shows the review after four completions and only offers generation
     return renderToStaticMarkup(React.createElement(component,{slug:'alken',paid,checking:false}));
   }
   assert.match(render({paid:false}),/Choose Basic/);
+  assert.match(render({complete:false}), /<details id="route-e".*Personalized.*0\/4 reflections/);
   assert.doesNotMatch(render({complete:false}),/Save reflection|Create Route E/);
-  assert.match(render(),/Continue at point 9/);assert.match(render(),/drive-0#point-review/);
+  assert.match(render(),/Add self-reflection/);assert.match(render(),/drive-0#route-reflection/);
+  assert.doesNotMatch(render(),/Continue at point/);
   assert.doesNotMatch(render(),/Save reflection|Create Route E/);
   assert.match(render({reviewed:true}),/Create Route E/);
   const waiting=render({reviewed:true,latestId:'saved',wait:{reason:'cooldown',remainingMs:61000}});
@@ -140,6 +142,20 @@ test('start options and driving directions never appear together in the guided p
     assert.equal(drive.match(/<a /g).length, 1);
   }
 });
+test('Preview help uses phone origin but preserves the selected stops and finish in both languages', () => {
+  const utils=load('lib/route-utils.ts');
+  const start={latitude:50.88599,longitude:5.298273};
+  const links=utils.routeNavigationLinks([start,{latitude:50.91,longitude:5.32},{latitude:50.86,longitude:5.34},start]);
+  for (const locale of ['en','nl']) {
+    const component=load('app/routes/GoogleMapsLinks.tsx',{'../../lib/useLocale':{useCurrentLocale:()=>locale}}).default;
+    const html=renderToStaticMarkup(React.createElement(component,{links,mode:'drive',previewHelp:true}));
+    assert.match(html,locale==='nl'?/Zie je alleen Voorbeeld.*Opnieuw vanaf mijn locatie/:/Only seeing Preview.*Retry from my location/);
+    const urls=[...html.matchAll(/href="([^"]+)"/g)].map(m=>m[1].replaceAll('&amp;','&'));
+    const retry=new URL(links.googleUrl);
+    retry.searchParams.delete('origin');
+    assert.deepEqual(urls,[links.googleUrl,retry.href,links.googleStartUrl]);
+  }
+});
 test('route conversion never combines centre fallback routes or stale geometry', () => {
   const {routeToCentre} = load('lib/api.ts', {'./data': {}, './clientSession': {}});
   const fallback = {routeCoordinates: [[99, 99]], roadGeometry: [[99, 99]], routePoints: [{title: 'other route'}]};
@@ -155,7 +171,7 @@ test('actual practice handlers retain confirmed next-step after reflection, but 
   try {
     for (const kind of ['COMPLETED', 'ENDED']) {
       const states = []; let cursor = 0;
-      const promptComponent = () => null;
+      const promptComponent = () => null, reflectionComponent = () => null;
       const component = load('app/routes/PracticeControls.tsx', {
         'react': {...React, useEffect: () => {}, useRef: () => ({current: null}), useState: initial => {
           const i = cursor++;
@@ -170,7 +186,7 @@ test('actual practice handlers retain confirmed next-step after reflection, but 
         '../../lib/route-progression': helpers,
         './GoogleMapsLinks': {__esModule: true, default: () => null},
         './GpsConsentDialog': {__esModule: true, default: () => null},
-        '../practice/PointReflection':{__esModule:true,default:()=>null},
+        '../practice/RouteReflection':{__esModule:true,default:reflectionComponent},
         './DrivePreparation': {__esModule: true, default: () => null},
         'next/link': {__esModule: true, default: props => React.createElement('a', props)},
         './NextRoutePrompt': {__esModule: true, default: promptComponent},
@@ -181,10 +197,59 @@ test('actual practice handlers retain confirmed next-step after reflection, but 
       await end.props.onClick();
       // Click handlers deliberately launch an async task; flush its response parsing.
       await new Promise(resolve => setImmediate(resolve));
-      assert.equal(nodes(render()).find(node => node.type === promptComponent).props.completed, kind === 'COMPLETED');
-      const skip = nodes(render()).find(node => node.type === 'button' && node.props.children === 'Skip');
-      skip.props.onClick();
-      assert.equal(nodes(render()).find(node => node.type === promptComponent).props.completed, kind === 'COMPLETED');
+      assert.equal(nodes(render()).some(node=>node.type===promptComponent),false);
+      const forms=nodes(render()).filter(node=>node.type===reflectionComponent);
+      assert.equal(forms.length,kind==='COMPLETED'?1:0);
+      if(kind==='COMPLETED'){
+        forms[0].props.onSaved();
+        assert.equal(nodes(render()).find(node=>node.type===promptComponent).props.completed,true);
+      }
     }
   } finally {global.window = previousWindow;}
+});
+
+test('fourth whole-drive reflection saves once, rechecks progress and generates E with consent',async()=>{
+  const prior=global.window;
+  global.window={addEventListener(){},removeEventListener(){}};
+  try {
+    for (const done of [2,3]) {
+      let cursor=0, effect, stored=false, generated=0, submitted=0;
+      const states=[],ref={current:0};
+      const component=load('app/practice/RouteReflection.tsx',{
+        react:{...React,useEffect:fn=>{effect=fn},useRef:()=>ref,useState:init=>{
+          const i=cursor++;
+          if(!(i in states))states[i]=init;
+          return [states[i],v=>states[i]=typeof v==='function'?v(states[i]):v];
+        }},
+        './route-reflection.css':{},'../../lib/useLocale':{useCurrentLocale:()=> 'en'},
+        'next/link':{__esModule:true,default:()=>null},
+        '../../lib/clientSession':{authFetch:async(url,opts)=>{
+          if(url.endsWith('/reflection')){
+            assert.equal(url,'/api/v1/practice-sessions/s3/reflection');
+            assert.equal(JSON.parse(opts.body).overallFeeling,'good');
+            stored=true;submitted++;
+            return {ok:true,json:async()=>({success:true})};
+          }
+          if(opts.method==='POST'){
+            assert.equal(stored,true);assert.equal(JSON.parse(opts.body).consent,true);
+            generated++;return {ok:true,json:async()=>({id:'new-e'})};
+          }
+          return {ok:true,json:async()=>({ownerId:'me',series:'key',configured:true,pointCount:18,reviewed:stored&&done===3,
+            steps:[0,1,2,3].map(i=>({sessionId:'s'+i,reflected:i<done||i===3&&stored}))})};
+        }}
+      }).default;
+      const nodes=t=>Array.isArray(t)?t.flatMap(nodes):t&&typeof t==='object'?[t,...nodes(t.props?.children)]:[];
+      function render(){cursor=0;return nodes(component({sessionId:'s3',centreSlug:'bree'}));}
+      render();const cleanup=effect();await new Promise(r=>setImmediate(r));
+      assert.equal(render().find(n=>n.type==='fieldset').props.disabled,true);
+      render().find(n=>n.type==='input').props.onChange({target:{checked:true}});
+      render().find(n=>n.type==='button'&&n.key==='good').props.onClick();
+      const submit=render().find(n=>n.props?.className==='button button-full');
+      assert.equal(submit.props.disabled,false);
+      submit.props.onClick();await new Promise(r=>setImmediate(r));
+      assert.equal(submitted,1);assert.equal(generated,done===3?1:0);
+      assert.equal(render().some(n=>n.type==='fieldset'),false);
+      cleanup();
+    }
+  } finally {global.window=prior;}
 });

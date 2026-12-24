@@ -22,6 +22,49 @@ test('Route E uses only verified nonduplicate references for the requested centr
  rows[0].centreId='other';rows[1].verifiedAt=null;rows[2].sourceFingerprint='stale';rows[3].duplicateOfSequence=1;rows[4].junction='unreviewed';rows[5].latitude=null;
  assert.equal(reviewedPool('alken',start,rows).points.length,26);
 });
+
+test('Route E requires one owned completed reflection per current A–D route in the same centre',async()=>{
+ const {RouteEService}=require('../dist/src/learning/route-e.service');
+ const {coverageFingerprint}=require('../dist/src/learning/personalization-policy');
+ const routes=['a','b','c','d'].map(id=>({id,slug:id,version:1,points:[]}));
+ const sessions=routes.map((r,i)=>({id:'drive'+i,userId:'u',routeId:r.id,startedAt:new Date(),completedAt:new Date(),completionKind:'COMPLETED',
+  routeSnapshot:{routeFingerprint:coverageFingerprint(r),pointsReviewed:true},
+  reflection:{userId:'u',updatedAt:new Date(),difficultyCategories:i===0?['speed']:['lanes'],instructorCategories:[]}}));
+ const db={
+  examCentre:{findFirst:async()=>({id:'test',slug:'alken',routes,departure:start,officialPassagePoints:points()})},
+  practiceSession:{findFirst:async({where:w})=>sessions.find(s=>s.userId===w.userId&&s.routeId===w.routeId&&s.completionKind===w.completionKind&&s.completedAt&&
+    s.routeSnapshot.routeFingerprint===w.routeSnapshot.equals&&(!w.reflection||s.reflection?.userId===w.reflection.is.userId))??null},
+  hometownRoute:{findMany:async()=>[]},hometownSession:{findFirst:async()=>null}
+ };
+ const service=new RouteEService(db,{centreAccess:async()=>({premium:true})},{},{routingConfigured:()=>true,routingWait:async()=>null});
+ const status=()=>service.status('u','alken');
+ const d=sessions[3], answer=d.reflection;
+ d.reflection=null;sessions.push({...sessions[0],id:'repeat-a'});
+ const missing=await status();
+ assert.equal(missing.complete,true);assert.equal(missing.reviewed,false);
+ await assert.rejects(service.generate('u','alken',{ownerId:'u',series:missing.series,requestKey:crypto.randomUUID(),parked:true,consent:true}),/per route/);
+ d.reflection={...answer,userId:'other'};assert.equal((await status()).reviewed,false);
+ d.reflection=answer;d.completionKind='ENDED';assert.equal((await status()).reviewed,false);
+ d.completionKind='COMPLETED';routes[3].version=2;assert.equal((await status()).reviewed,false);
+ routes[3].version=1;for(const session of sessions)delete session.routeSnapshot.pointsReviewed;
+ const ready=await status();assert.equal(ready.reviewed,true);
+ assert.equal(ready.steps.filter(s=>s.reflected).length,4);assert.equal(ready.focus[0],'lanes');
+});
+
+test('incomplete drives cannot submit and duplicate saves never duplicate coaching stats',async()=>{
+ const {LearningService}=require('../dist/src/learning/learning.service');
+ const row={routeId:'a',completionKind:'ENDED',completedAt:new Date()};
+ let writes=0,audits=0;
+ const db={practiceSession:{findFirst:async()=>row},$transaction:fn=>fn(db),
+  $executeRawUnsafe:async sql=>{assert.match(sql,/ON CONFLICT .* DO NOTHING/);return writes++?0:1;},
+  $queryRawUnsafe:async()=>[],auditLog:{create:async()=>{audits++;}}};
+ const svc=new LearningService(db,null,{requireAccess:async()=>({})});
+ const save=()=>svc.saveReflection('user','s',{overallFeeling:'good'});
+ await assert.rejects(save(),/whole route/);
+ row.completionKind='COMPLETED';
+ assert.equal((await save()).success,true);
+ assert.equal((await save()).alreadySaved,true);assert.equal(audits,1);
+});
 test('long templates are reduced before routing so the mobile link can carry every validated point',()=>{
  const pool=reviewedPool('alken',start,points());
  const base=[start,...[2,6,10,14,18,22,26,30].map(i=>pool.points[i]),start];

@@ -10,7 +10,7 @@ const checks = [
   { en: "Review signs, junctions and vulnerable road users on this route.", nl: "Bekijk de verkeersborden en kruispunten en let op kwetsbare weggebruikers." },
 ];
 
-export default function DrivePreparation({ active, feedback, paid }: { active: boolean; feedback: { status: string; distanceFromRouteM: number | null; speedKph?: number | null } | null; paid: boolean }) {
+export default function DrivePreparation({ active, feedback, paid, children }: { children?: React.ReactNode; active: boolean; feedback: { status: string; distanceFromRouteM: number | null; speedKph?: number | null } | null; paid: boolean }) {
   const locale = useCurrentLocale();
   const nl = locale === "nl";
   const [checked, setChecked] = useState<number[]>([]);
@@ -39,31 +39,30 @@ export default function DrivePreparation({ active, feedback, paid }: { active: b
   }
 
   return <section className="drive-preparation" aria-label={nl ? "Voorbereiding en GPS-feedback" : "Driving preparation and GPS feedback"}>
-    {!active && <details open>
-      <summary>
-        <span>{nl ? "VOORBEREIDEN" : "PREPARE"}</span>
-        <strong>{nl ? "Veilig geparkeerd klaar voor vertrek" : "Ready, focused, safely parked"}</strong>
-        <small>{checked.length}/{checks.length} {nl ? "voorbereidingspunten" : "preparation checks"}</small>
-      </summary>
-      <p>{nl ? "Volg de actuele verkeersborden en de aanwijzingen van je begeleider." : "Follow current signs and your instructor."}</p>
-      {checks.map((check, index) => <label key={check.en}>
-        <input type="checkbox" checked={checked.includes(index)} disabled={active}
-          onChange={e => {
-            const isChecked = e.target.checked;
-            setChecked(current => isChecked ? [...current, index] : current.filter(value => value !== index));
-          }} />
-        <span>{check[locale]}</span>
-      </label>)}
-      {paid && <button type="button" disabled={active} onClick={playReminder}>{nl ? "Luister naar de voorbereiding" : "Play preparation reminder"} ♪</button>}
+    {!active && <>
+      {paid && <button type="button" onClick={playReminder}>{nl ? "Luister naar de voorbereiding" : "Play preparation reminder"} ♪</button>}
       {voice && <small role="status">{voice === "played"
         ? (nl ? "Voorbereidingsherinnering afgespeeld." : "Preparation reminder played.")
         : (nl ? "Gesproken begeleiding is niet beschikbaar in deze browser." : "Voice is unavailable in this browser.")}</small>}
-    </details>}
+      <details className="guide-more">
+        <summary>{nl ? "Checklist en tips" : "Checklist & tips"} {checked.length > 0 && <small>({checked.length}/{checks.length})</small>}</summary>
+        {checks.map((check, index) => <label key={check.en}>
+          <input type="checkbox" checked={checked.includes(index)}
+            onChange={e => {
+              const isChecked = e.target.checked;
+              setChecked(current => isChecked ? [...current, index] : current.filter(value => value !== index));
+            }} />
+          <span>{check[locale]}</span>
+        </label>)}
+        {children}
+      </details>
+    </>}
     {active && <div className={`drive-live-feedback ${feedback?.status === "possible_deviation" ? "is-caution" : ""}`}>
-      <span className="small-label">{nl ? "GPS-OBSERVATIE" : "GPS OBSERVATION"}</span>
       <strong role="status">{status}</strong>
       <div><span>{nl ? "Geschatte snelheid" : "Estimated speed"}</span><b>{feedback?.speedKph == null ? "—" : Math.round(feedback.speedKph)} km/h</b></div>
-      <small>{nl ? "Betrouwbaarheid" : "Confidence"}: {feedback && feedback.status !== "weak_signal"
+      <details className="guide-more">
+        <summary>{nl ? "Over deze GPS-schatting" : "About this GPS estimate"}</summary>
+        <small>{nl ? "Betrouwbaarheid" : "Confidence"}: {feedback && feedback.status !== "weak_signal"
         ? (nl ? "gemiddeld · GPS-schatting" : "medium · GPS estimate")
         : (nl ? "laag · onvoldoende signaal" : "low · insufficient signal")}. {feedback?.distanceFromRouteM != null
         ? (nl ? `${feedback.distanceFromRouteM} m van de opgeslagen route. ` : `${feedback.distanceFromRouteM} m from saved route. `)
@@ -71,6 +70,7 @@ export default function DrivePreparation({ active, feedback, paid }: { active: b
       <p>{nl
         ? "Snelheidsovertredingen, remmen en optrekken worden niet beoordeeld. Wisselen naar Google Maps kan de registratie pauzeren."
         : "There is no verified speed limit or calibrated motion data, so overspeed, braking and acceleration are not assessed. Switching to Google Maps may pause recording."}</p>
+      </details>
     </div>}
   </section>;
 }

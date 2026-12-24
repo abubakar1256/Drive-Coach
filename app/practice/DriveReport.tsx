@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import PointReflection from "./PointReflection";
+import RouteReflection from "./RouteReflection";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { authFetch, SessionExpiredError } from "../../lib/clientSession";
@@ -24,7 +24,7 @@ const items = [
 type Rating = "good" | "practice" | "not_assessed";
 type Review = { source: "self" | "instructor_reported"; ratings: Record<string, Rating>; notes: string; savedAt?: string };
 type Event = { kind: string; at: string; latitude: number; longitude: number; confidence: string; detail: string; tip: string };
-export type Report = { id: string; route: { name: string; slug: string }; ended: boolean; startedAt: string; completedAt: string | null; durationSec: number; completionPct: number; truncated: boolean; gps: { sampleCount: number; usableSamples: number; weakSamples: number; gaps: number; coveragePct: number; distanceM: number; maxSpeedKph: number | null; confidence: string }; points: { total: number; visited: number; unconfirmed: number }; events: Event[]; review: Review | null; geometry: number[][]; track: Array<{ longitude: number; latitude: number; at: string }>; limitations: string[] };
+export type Report = { id: string; route: { name: string; slug: string; centre?:{slug:string} }; completed?:boolean; reflected?:boolean; routeVisible?:boolean; ended: boolean; startedAt: string; completedAt: string | null; durationSec: number; completionPct: number; truncated: boolean; gps: { sampleCount: number; usableSamples: number; weakSamples: number; gaps: number; coveragePct: number; distanceM: number; maxSpeedKph: number | null; confidence: string }; points: { total: number; visited: number; unconfirmed: number }; events: Event[]; review: Review | null; geometry: number[][]; track: Array<{ longitude: number; latitude: number; at: string }>; limitations: string[] };
 const emptyReview: Review = { source: "self", ratings: {}, notes: "" };
 
 function TrackDiagram({ report }: { report: Report }) {
@@ -60,7 +60,9 @@ export default function DriveReport({ sessionId }: { sessionId: string }) {
   const strengths = items.filter(([key]) => report.review?.ratings[key] === "good"), focus = items.filter(([key]) => report.review?.ratings[key] === "practice");
   return <div className="debrief-shell"><header className="debrief-hero"><div><span className="small-label">YOUR DRIVING JOURNEY · SESSION DEBRIEF</span><h1>Every drive.<br /><em>A clearer next step.</em></h1><p>{report.route.name} · {new Date(report.startedAt).toLocaleString()}</p><span className="debrief-badge">{report.ended ? "Practice saved" : "Session still active · snapshot only"}</span></div><div className="debrief-ring" style={{ "--drive-progress": `${report.completionPct * 3.6}deg` } as React.CSSProperties}><div><strong>{report.completionPct}%</strong><span>route progress</span></div></div></header>
     <p className="debrief-safety">Review only while safely parked. GPS observations are estimates—not proven mistakes, a driving-skill score or an official pass/fail assessment.</p>
-    {report.ended && report.geometry.length>0 && <PointReflection key={sessionId} sessionId={sessionId}/>}
+    {report.completed && report.routeVisible && report.route.centre && (report.reflected
+      ? <p className="debrief-card" id="route-reflection">✓ Reflection saved. <Link href={`/centres/${report.route.centre.slug}#route-e`}>A–D progress and Route E →</Link></p>
+      : <RouteReflection key={sessionId} sessionId={sessionId} centreSlug={report.route.centre.slug}/> )}
     {!report.geometry.length && <p className="debrief-warning">Saved route geometry is unavailable or your current plan does not include this route. Your own practice observations remain available.</p>}
     {!report.ended && <p className="debrief-warning">End your practice from the route page first. Checklist editing is unavailable during an active session. <Link href={`/routes/${report.route.slug}`}>Return to route →</Link></p>}
     {report.truncated && <p className="debrief-warning">Large session: this report covers only the first 20,000 samples. Later GPS data is not included.</p>}

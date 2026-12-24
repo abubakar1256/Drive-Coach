@@ -59,6 +59,10 @@ test('route expiry clears the full route, maps, coach state and GPS controls',()
  for(const component of ['RouteCoach','PracticeControls'])assert.ok(source.includes(`<${component} key={\x60\${routeSlug}-\${accessMode}-\${hasVoiceAccess}\x60}`));
  assert.match(source,/clearTimeout\(expiryTimer\)/);
 });
+test('route media leaves no illustration or empty panel when no media is available',()=>{
+ const Media=load('app/routes/RoutePointMedia.tsx',{'../../lib/clientSession':{}});
+ assert.equal(renderToStaticMarkup(React.createElement(Media.default,{point:{title:'Start'}})),'');
+});
 test('first-party images/videos use authenticated fetch, not bearer tokens in URLs',async()=>{
  const effects=[],calls=[];
  const Media=load('app/routes/RoutePointMedia.tsx',{'react':{...React,useEffect:fn=>effects.push(fn),useState:()=>[null,()=>{}]},'./DrivingIllustration':{__esModule:true,default:()=>null},'../../lib/clientSession':{authFetch:async(...args)=>{calls.push(args);return{ok:false};}}});

@@ -1,0 +1,9 @@
+.centre-area { min-width:0; width:100%; box-sizing:border-box }
+.centre-area .map-panel-label, .centre-area-footer { display:flex; justify-content:space-between; flex-wrap:wrap; align-items:center; gap:12px }
+.centre-area .map-panel-label { margin:0 0 14px }
+.centre-area-canvas { width:100%; height:clamp(285px,38vw,410px); border-radius:14px; overflow:hidden; background:#e4ede5 }
+.centre-area-footer { font-size:14px; line-height:1.5; color:#4b675f }
+.centre-area-canvas + .centre-area-footer { margin-top:14px }
+.centre-area-footer a { color:#116349; font-weight:700; padding:8px 0 }
+.centre-area-footer a:hover { text-decoration:underline }
+@media(max-width:600px){ .centre-area-canvas { height:260px } .centre-area-footer { gap:4px } }
