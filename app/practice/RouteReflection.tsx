@@ -68,10 +68,10 @@ export default function RouteReflection({sessionId,centreSlug,onSaved}:Props) {
     }).catch(()=>{});
     return ()=>{epoch.current++;window.removeEventListener("routepilot-auth-change",invalidate);};
   },[url]);
-  const fourth=series && !series.reviewed && series.steps.length===4 &&
+  const finalReflection=series && !series.reviewed && series.steps.length>0 &&
     series.steps.some(s=>s.sessionId===sessionId&&!s.reflected) &&
-    series.steps.filter(s=>s.reflected).length===3;
-  const canGenerate=fourth && series.configured && series.pointCount>=2 && !series.wait?.remainingMs;
+    series.steps.filter(s=>!s.reflected).length===1;
+  const canGenerate=finalReflection && series.configured && series.pointCount>=2 && !series.wait?.remainingMs;
   function toggleCategory(id: string, target: "difficultyCategories" | "instructorCategories") { setReflection((current) => { const list = current[target].includes(id) ? current[target].filter((item) => item !== id) : [...current[target], id]; const details = target === "difficultyCategories" ? { ...current.difficultyDetails } : current.difficultyDetails; if (target === "difficultyCategories" && !list.includes(id)) delete details[id]; return { ...current, [target]: list, difficultyDetails: details }; }); }
   function toggleDetail(categoryId: string, detailId: string) { setReflection((current) => { const selected = current.difficultyDetails[categoryId] ?? []; const next = selected.includes(detailId) ? selected.filter((item) => item !== detailId) : [...selected, detailId]; return { ...current, difficultyDetails: { ...current.difficultyDetails, [categoryId]: next } }; }); }
   function label(item: Localized) { return item[locale]; }
@@ -102,12 +102,12 @@ export default function RouteReflection({sessionId,centreSlug,onSaved}:Props) {
       stored=true;
       setSaved(true);
       if(!canGenerate || !allowGeneration || !series || result.alreadySaved) return;
-      // Recheck the four distinct routes with the server before reserving any routing budget.
+      // Recheck the current fixed routes with the server before reserving any routing budget.
       const check=await authFetch(url,{cache:"no-store"});
       if(!check.ok)throw Error();
       const current:Series=await check.json();
       if(n!==epoch.current || current.ownerId!==series.ownerId || current.series!==series.series ||
-        !current.reviewed || current.latestId || current.wait?.remainingMs) return;
+        !current.reviewed || !current.configured || current.pointCount<2 || current.latestId || current.wait?.remainingMs) return;
       setMessage(nl?"Route E wordt gemaakt…":"Creating Route E…");
       const responseE=await authFetch(url,{method:"POST",headers:{"Content-Type":"application/json"},
         body:JSON.stringify({ownerId:current.ownerId,series:current.series,requestKey:crypto.randomUUID(),parked,consent:true})});
@@ -128,7 +128,7 @@ export default function RouteReflection({sessionId,centreSlug,onSaved}:Props) {
     {saved ? <>
       <p role="status">✓ {nl?"Reflectie opgeslagen.":"Reflection saved."} {message}</p>
       {extraId ? <Link className="button" href={"/hometown/"+encodeURIComponent(extraId)}>{nl?"Route E openen":"Open Route E"} →</Link>
-        : !busy && <Link href={centreLink}>{nl?"Voortgang A–D en Route E":"A–D progress and Route E"} →</Link>}
+        : !busy && <Link href={centreLink}>{nl?"Voortgang en Route E":"Progress and Route E"} →</Link>}
     </> : <>
       <label className="reflect-park"><input type="checkbox" disabled={busy} checked={parked} onChange={e=>setParked(e.target.checked)}/>
         {nl?"Ik sta veilig geparkeerd of rij niet.":"I’m safely parked or not driving."}</label>
@@ -145,7 +145,7 @@ export default function RouteReflection({sessionId,centreSlug,onSaved}:Props) {
           <textarea maxLength={2000} placeholder={nl?"Opmerking":"Add a note"} value={reflection.instructorNotes} onChange={e=>setReflection({...reflection,instructorNotes:e.target.value})}/>
         </details>
         {canGenerate && <label className="reflect-park"><input type="checkbox" checked={allowGeneration} onChange={e=>setAllowGeneration(e.target.checked)}/>
-          {nl?"Maak Route E met Mapbox na deze vierde reflectie.":"Create Route E with Mapbox after this fourth reflection."}</label>}
+          {nl?"Maak Route E met Mapbox na deze reflectie.":"Create Route E with Mapbox after this reflection."}</label>}
         <button type="button" className="button button-full" disabled={!reflection.overallFeeling||!parked||busy} onClick={()=>void saveReflection()}>
           {busy?(nl?"Opslaan…":"Saving…"):canGenerate&&allowGeneration?(nl?"Opslaan en Route E maken":"Save and create Route E"):(nl?"Reflectie opslaan":"Save reflection")}
         </button>

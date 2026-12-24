@@ -14,7 +14,7 @@ import { CreateTrackPointDto } from "./dto/track.dto";
 import { plainToInstance } from "class-transformer";
 import { validateSync } from "class-validator";
 import type { Prisma } from "@prisma/client";
-import { checkedPoolForDrive, type ExtraDrive } from "./route-e-policy";
+import { fixedRoutes, checkedPoolForDrive, type ExtraDrive } from "./route-e-policy";
 
 const MAX_REQUESTS = 8;
 const COOLDOWN_MS = 5 * 60_000;
@@ -158,15 +158,16 @@ export class PersonalizedPracticeService {
     const sessions=await this.prisma.hometownSession.findMany({where:{userId,routeId:id},orderBy:{startedAt:"desc"},take:10,select:{id:true,startedAt:true,completedAt:true,completionPct:true,completionKind:true,reflection:true}});
     const snapshot=row.snapshot as unknown as PrivateSnapshot | ExtraDrive;
     if(snapshot.source==="PRIVATE_ROUTE_E") {
-      const centre=await this.prisma.examCentre.findFirst({where:{id:row.sourceCentreId,slug:snapshot.centreSlug,isPublished:true},include:{departure:true,officialPassagePoints:true}});
+      const centre=await this.prisma.examCentre.findFirst({where:{id:row.sourceCentreId,slug:snapshot.centreSlug,isPublished:true},include:{departure:true,officialPassagePoints:true,routes:fixedRoutes}});
       if(!centre || !checkedPoolForDrive(centre,snapshot)) throw new ForbiddenException("Route E needs a fresh source check. Choose another version at the centre.");
-      const {departure, passages, selection, pathHash, series, ...visible}=snapshot;
+      const {departure, passages, selection, pathHash, series, practiceSource, ...visible}=snapshot;
       return {id:row.id,ownerId:userId,placeName:row.placeName,level:row.level,createdAt:row.createdAt,expiresAt:row.expiresAt,
-        snapshot:{...visible,passages:passages.map(({sequence,junction,longitude,latitude})=>({
+        snapshot:{...visible,passages:practiceSource ? [] : passages.map(({sequence,junction,longitude,latitude})=>({
           sequence,junction,pointIndex:visible.points.findIndex(([x,y])=>x===longitude && y===latitude)
         }))},focusCodes:row.focusCodes,
         matchedFocus:row.focusCodes.filter(c=>snapshot.observedFeatures.includes(c)),unknownFocus:row.focusCodes.filter(c=>!snapshot.observedFeatures.includes(c)),sessions,
-        label:"Route E · Personal practice with reviewed passage points",evidence:"Mapbox reports manoeuvres. These points are not a guaranteed exam itinerary or places to stop.",attribution:"Road routing © Mapbox."};
+        label:practiceSource ? "Route E · Personalized road practice" : "Route E · Personal practice with reviewed passage points",
+        evidence:practiceSource ? "Based on published practice routes. The meeting point may differ from the exam entrance." : "Mapbox reports manoeuvres. These points are not a guaranteed exam itinerary or places to stop.",attribution:"Road routing © Mapbox."};
     }
     return {id:row.id,ownerId:userId,placeName:row.placeName,level:row.level,createdAt:row.createdAt,expiresAt:row.expiresAt,snapshot,focusCodes:row.focusCodes,matchedFocus:row.focusCodes.filter(c=>snapshot.observedFeatures.includes(c)),unknownFocus:row.focusCodes.filter(c=>!snapshot.observedFeatures.includes(c)),sessions,label:"Private hometown road-network practice · not an official exam route",evidence:"Road features are provider-reported manoeuvres, not instructor-reviewed hazards or current signs. A town marker is not a safe stopping place. Inspect the start while parked.",attribution:"Town data © GeoNames, CC BY 4.0. Road routing: Mapbox."};
   }

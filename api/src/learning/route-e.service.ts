@@ -11,7 +11,7 @@ import { PersonalizedPracticeService } from "./personalized-practice.service";
 import { checkedPrivateSnapshot, coverageFingerprint } from "./personalization-policy";
 import { RouteEGenerationDto, SeriesReflectionDto } from "./dto/personalization.dto";
 import { reportedObservations } from "./reflection-trends";
-import { candidates, checkedPoolForDrive, digest, matchScore, pathHash, reviewedPool, selectionKey, validFocus, type ExtraDrive } from "./route-e-policy";
+import { candidates, checkedPoolForDrive, digest, matchScore, pathHash, fixedRoutes, routeEPool, selectionKey, validFocus, type ExtraDrive } from "./route-e-policy";
 
 function validate<T extends SeriesReflectionDto|RouteEGenerationDto>(type:new()=>T,userId:string,body:T) {
   const dto=plainToInstance(type,body);
@@ -28,7 +28,7 @@ export class RouteEService {
   private async context(userId:string,slug:string,db:Prisma.TransactionClient=this.db) {
     const centre=await db.examCentre.findFirst({where:{slug,isPublished:true},include:{
       departure:true,officialPassagePoints:true,
-      routes:{where:publishedRoutePolicy,orderBy:publishedRouteOrder,take:4,include:{points:{orderBy:{sequence:"asc"}}}},
+      routes:fixedRoutes,
     }});
     if(!centre) throw new NotFoundException("Centre not found");
     if(!(await this.access.centreAccess(userId,centre.id)).premium) throw new ForbiddenException("Route E requires Basic for this centre or Premium.");
@@ -57,14 +57,14 @@ export class RouteEService {
       return {session,snap,fingerprint,summary:{letter:"ABCD"[i],slug:route.slug,done:!!session?.completedAt,
         sessionId:session?.id??null,reflected,skills:[...skills]}};
     }));
-    const complete=steps.length===4 && steps.every(s=>s.summary.done);
+    const complete=steps.length>0 && steps.every(s=>s.summary.done);
     const series=digest(steps.map(s=>[s.fingerprint,s.session?.id]));
     const last=steps.slice().sort((a,b)=>(b.session?.completedAt?.getTime()??0)-(a.session?.completedAt?.getTime()??0))[0];
     const reviewed=complete && steps.every(s=>s.summary.reflected);
     const lastAnswer=Math.max(0,...steps.map(s=>s.session?.reflection?.updatedAt.getTime()??0));
     const override=last?.snap?.seriesReflection;
     const review=reviewed && override?.series===series && Date.parse(override.savedAt)>=lastAnswer ? override : null;
-    const pool=reviewedPool(slug,centre.departure,centre.officialPassagePoints);
+    const pool=routeEPool(centre);
     const saved=complete ? await db.hometownRoute.findMany({where:{userId,sourceCentreId:centre.id,placeId:privateKey(centre.id)},orderBy:{createdAt:"desc"},take:12,select:{id:true,expiresAt:true,snapshot:true}}) : [];
     const history=saved.map(row=>row.snapshot as unknown as ExtraDrive).filter(s=>s.source==="PRIVATE_ROUTE_E");
     const latest=reviewed ? saved.find(r=>r.expiresAt>new Date() && (r.snapshot as unknown as ExtraDrive).series===series && checkedPoolForDrive(centre,r.snapshot as unknown as ExtraDrive)) : undefined;
@@ -81,7 +81,7 @@ export class RouteEService {
       focus.unshift(...extra.filter(code=>!focus.includes(code)));
     }
     const status={ownerId:userId,series,steps:steps.map(s=>s.summary),complete,reviewed,focus,extra,
-      configured:this.practice.routingConfigured(),pointCount:pool?.points.length??0,latestId:latest?.id??null};
+      practiceBased:!!pool?.practiceSource,configured:this.practice.routingConfigured(),pointCount:pool?.points.length??0,latestId:latest?.id??null};
     return {centre,pool,steps,last,history,status};
   }
 
@@ -95,8 +95,8 @@ export class RouteEService {
     await this.db.$transaction(async tx=>{
       await tx.$queryRawUnsafe('SELECT "id" FROM "User" WHERE "id"=$1 FOR UPDATE',userId);
       const {last,status}=await this.context(userId,slug,tx);
-      if(!status.complete || status.series!==dto.series || !last.session) throw new ConflictException("Complete all four current routes before reviewing.");
-      if(!status.reviewed) throw new ConflictException("Save one self-reflection for each of A–D first.");
+      if(!status.complete || status.series!==dto.series || !last.session) throw new ConflictException("Complete all fixed routes at this centre before reviewing.");
+      if(!status.reviewed) throw new ConflictException("Save one self-reflection for each fixed route first.");
       const id=last.session.id;
       await tx.$queryRawUnsafe('SELECT "id" FROM "PracticeSession" WHERE "id"=$1 AND "userId"=$2 FOR UPDATE',id,userId);
       const row=await tx.practiceSession.findFirstOrThrow({where:{id,userId,completionKind:"COMPLETED"},select:{routeSnapshot:true}});
@@ -110,8 +110,8 @@ export class RouteEService {
   async generate(userId:string,slug:string,body:RouteEGenerationDto) {
     const dto=validate(RouteEGenerationDto,userId,body);
     const {centre,pool,steps,history,status}=await this.context(userId,slug);
-    if(!status.reviewed || status.series!==dto.series) throw new ConflictException("Finish routes A–D and save one self-reflection per route first.");
-    if(!pool || pool.points.length<2) throw new ConflictException("Reviewed departure and passage points required.");
+    if(!status.reviewed || status.series!==dto.series) throw new ConflictException("Finish the fixed routes at this centre and save one self-reflection per route first.");
+    if(!pool || pool.points.length<2) throw new ConflictException("No suitable start and route points are available for this centre.");
     const requestKey=privateKey(centre.id)+":"+dto.requestKey;
     const key={userId_requestKey:{userId,requestKey}};
     const previous=await this.db.preparationGeneration.findUnique({where:key});
@@ -122,7 +122,7 @@ export class RouteEService {
     const templates=centre.routes.map(r=>r.points.map(({latitude,longitude,bearing})=>({latitude,longitude,bearing})));
     // The reviewed departure may differ from the older A–D meeting point.
     // In that case also consider the centre's source-linked driving controls.
-    const linked=await this.db.route.findMany({where:{centreId:centre.id,...publishedRoutePolicy,foundation:{path:["kind"],equals:"PUBLISHED_PASSAGE_PRACTICE"},
+    const linked=pool.practiceSource ? [] : await this.db.route.findMany({where:{centreId:centre.id,...publishedRoutePolicy,foundation:{path:["kind"],equals:"PUBLISHED_PASSAGE_PRACTICE"},
       id:{notIn:centre.routes.map(r=>r.id)}},take:8,orderBy:publishedRouteOrder,
       select:{points:{orderBy:{sequence:"asc"},select:{latitude:true,longitude:true,bearing:true}}}});
     templates.push(...linked.map(r=>r.points));
@@ -143,7 +143,7 @@ export class RouteEService {
         const hash=pathHash(checked.geometry);
         if(seen.has(hash)) continue;
         const drive:ExtraDrive={...checked,source:"PRIVATE_ROUTE_E",series:status.series,centreSlug:slug,departure:pool.departure,
-          passages,selection:selectionKey(passages),pathHash:hash};
+          ...(pool.practiceSource ? {practiceSource:pool.practiceSource} : {}),passages,selection:selectionKey(passages),pathHash:hash};
         if(!best || matchScore(drive,status.focus)>matchScore(best,status.focus)) best=drive;
         if(status.focus.every(c=>!["roundabouts","junctions","lanes"].includes(c)||best!.observedFeatures.includes(c))) break;
       }
