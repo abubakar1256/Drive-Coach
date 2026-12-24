@@ -2,24 +2,40 @@
 
 import { useEffect, useState } from "react";
 import { useCurrentLocale } from "../../lib/useLocale";
-import "./centre-foundation.css";
-import PassageCoverage from "./PassageCoverage";
-type Summary = { source: { name: string; url: string; centreUrl: string; address: string; revision: string; checkedAt: string; publishedEntries: number; pointGroupCount?: number; validUntil?: string|null; qualification?: string|null } | null; reviewedPointCount: number; eligibleEntryCount?: number; duplicateEntryCount?: number; pendingPointCount?: number; reviewComplete?: boolean; departureReviewed: boolean; targetMinutes: number; toleranceMinutes: number };
+
+type Source = { name: string; url: string; centreUrl: string; address: string };
 const API = process.env.NEXT_PUBLIC_API_URL ?? "/api/v1";
+
 export default function CentreFoundationInfo({ slug }: { slug: string }) {
-  const [data, setData] = useState<Summary | null>(null), [error, setError] = useState(false), [retry, setRetry] = useState(0);
   const nl = useCurrentLocale() === "nl";
+  const [requested, setRequested] = useState(false);
+  const [source, setSource] = useState<Source | null>();
+  const [error, setError] = useState(false);
+  const [retry, setRetry] = useState(0);
+
   useEffect(() => {
-    const controller = new AbortController(); setError(false); setData(null);
-    fetch(`${API}/exam-centres/${encodeURIComponent(slug)}/route-foundation`, { cache: "no-store", signal: controller.signal }).then(async r => { if (!r.ok) throw Error(); const result = await r.json(); if (!controller.signal.aborted) setData(result); }).catch(() => { if (!controller.signal.aborted) setError(true); });
+    if (!requested) return;
+    const controller = new AbortController();
+    setError(false);
+    setSource(undefined);
+    fetch(`${API}/exam-centres/${encodeURIComponent(slug)}/route-foundation`, { cache: "no-store", signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) throw Error();
+        const result = await response.json();
+        if (!controller.signal.aborted) setSource(result.source ?? null);
+      })
+      .catch(() => { if (!controller.signal.aborted) setError(true); });
     return () => controller.abort();
-  }, [slug, retry]);
-  return <section className="shell centre-foundation-wrap" aria-labelledby="centre-foundation-heading"><div className="centre-foundation-card">
-    <div><p className="eyebrow">{nl ? "BRONTRANSPARANTIE" : "SOURCE TRANSPARENCY"}</p><h2 id="centre-foundation-heading">{nl ? "Weten wat je oefent." : "Know what you’re practising."}</h2><p>{nl ? "Oefenroutes zijn geen vaste officiële examenroutes. De bronlijst bevestigt niet dat elk punt in elke examenrit verplicht is." : "Practice loops are not fixed official exam itineraries. The source list does not confirm that each point is mandatory on every exam."}</p><PassageCoverage slug={slug} /></div>
-    {data ? <div className="centre-foundation-status"><div className="centre-foundation-metrics"><div><strong>25 ±2</strong><span>{nl ? "min · doel voor nieuwe routes" : "min · new route validation target"}</span></div><div><strong>{data.reviewedPointCount}</strong><span>{nl ? "broncoördinaten gecontroleerd" : "source coordinates reviewed"}</span></div><div><strong>{data.departureReviewed ? (nl ? "Gecontroleerd" : "Reviewed") : (nl ? "In controle" : "Pending review")}</strong><span>{nl ? "vertrek- en eindpunt" : "departure & return location"}</span></div></div>{data.source ? <div className="centre-foundation-source"><strong>{data.source.name} · {data.source.publishedEntries} {nl ? "bronvermeldingen" : "source entries"}</strong><p>{data.source.address}<br />{nl ? "Documentversie" : "Document revision"}: {data.source.revision}</p><div><a href={data.source.url} target="_blank" rel="noreferrer">{nl ? "Doorgangspunten PDF" : "Passage-point PDF"} ↗</a><a href={data.source.centreUrl} target="_blank" rel="noreferrer">{nl ? "Centrumbron" : "Centre source"} ↗</a></div></div> : <p className="centre-foundation-note">{nl ? "Voor dit centrum is nog geen operatorlijst geverifieerd. Bestaande routes zijn apart aangeduide wegennet-oefenroutes, geen officiële doorgangspuntenroutes." : "No operator passage list has been verified for this centre yet. Existing routes are separately labelled road-network practice, not official passage-point itineraries."}</p>}</div> : <p role="status">{error ? <>{nl ? "Bronstatus tijdelijk niet beschikbaar." : "Source review status is temporarily unavailable."} <button onClick={() => setRetry(n => n + 1)}>{nl ? "Opnieuw proberen" : "Retry"}</button></> : (nl ? "Bronstatus laden…" : "Loading source review status…")}</p>}
-    {data?.source && typeof data.pendingPointCount === "number" && <p className="centre-foundation-note">{data.reviewComplete ? (nl ? "Alle niet-dubbele bronvermeldingen hebben een locatiebeoordeling." : "All non-duplicate source entries have a location review.") : (nl ? `${data.pendingPointCount} bronlocaties wachten op controle.` : `${data.pendingPointCount} source locations await review.`)} {Boolean(data.duplicateEntryCount) && (nl ? `${data.duplicateEntryCount} dubbele bronvermeldingen zijn uitgesloten van routeselectie.` : `${data.duplicateEntryCount} duplicate source entries are excluded from route selection.`)} {nl ? "Dit betekent niet dat elk punt verplicht is op je examen." : "This does not mean every point is mandatory on your exam."}</p>}
-    {Boolean(data?.source?.pointGroupCount)&&<p className="centre-foundation-note">{nl?`${data!.source!.pointGroupCount} gepubliceerde puntgroepen; dit zijn geen volledige routes met een gevalideerde rijtijd.`:`${data!.source!.pointGroupCount} published point groups; these are not complete routes with a validated driving time.`}</p>}
-    {data?.source?.validUntil&&<p className="centre-foundation-note">{nl?"Geldigheidsdatum van dit brondocument":"Source document valid through"}: {data.source.validUntil}. {nl?"Een nieuwe versie vereist een nieuwe bron- en locatiecontrole.":"A replacement document requires renewed source/location review."}</p>}
-    <p className="centre-foundation-note">{nl ? "Locatiecontrole kan op afstand gebeuren met kaart- en openbare wegenregistergegevens; dit is geen terreininspectie of toestemming om te stoppen of parkeren. Historische straatnamen, gemeenteverschillen en verbindingswegen worden in de beoordeling toegelicht. Controleer actuele borden en toegang met je begeleider." : "Location review may be remote using map and public road-register data; it is not an on-site inspection or permission to stop or park. Historical names, municipality differences and connecting-road references are qualified in the review. Check current signs and access with your instructor."} <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors · ODbL</a> · <a href="https://www.vlaanderen.be/digitaal-vlaanderen/onze-diensten-en-platformen/wegenregister" target="_blank" rel="noreferrer">Wegenregister · Digitaal Vlaanderen</a></p>
-  </div></section>;
+  }, [requested, slug, retry]);
+
+  return <details className="centre-fold" onToggle={e => { if (e.currentTarget.open) setRequested(true); }}>
+    <summary>{nl ? "Officiële bronnen" : "Official sources"}</summary>
+    {error ? <p role="status">{nl ? "Bronnen tijdelijk niet beschikbaar." : "Sources temporarily unavailable."} <button type="button" onClick={() => setRetry(n => n + 1)}>{nl ? "Opnieuw proberen" : "Retry"}</button></p>
+      : source === undefined ? <p role="status">{nl ? "Bronnen laden…" : "Loading sources…"}</p>
+      : source ? <p><strong>{source.name}</strong> · {source.address}<br />
+        <a href={source.centreUrl} target="_blank" rel="noreferrer">{nl ? "Examencentrum" : "Centre information"} ↗</a>
+        {" · "}<a href={source.url} target="_blank" rel="noreferrer">{nl ? "Doorgangspunten (pdf)" : "Passage points (PDF)"} ↗</a>
+      </p> : <p>{nl ? "Nog geen lijst met doorgangspunten geverifieerd voor dit centrum." : "No passage list has been verified for this centre yet."}</p>}
+    <p>{nl ? "Kaartgegevens" : "Map data"} · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors · ODbL</a> · <a href="https://www.vlaanderen.be/digitaal-vlaanderen/onze-diensten-en-platformen/wegenregister" target="_blank" rel="noreferrer">Wegenregister · Digitaal Vlaanderen</a></p>
+  </details>;
 }

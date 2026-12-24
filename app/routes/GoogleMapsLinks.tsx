@@ -3,18 +3,18 @@
 import type { routeNavigationLinks } from "../../lib/route-utils";
 import { useCurrentLocale } from "../../lib/useLocale";
 
-type Props = { links: ReturnType<typeof routeNavigationLinks>; routeLabel?: string; mode?: "start" | "drive" | "both" };
+type Props = { links: ReturnType<typeof routeNavigationLinks>; routeLabel?: string; previewHelp?: boolean; mode?: "start" | "drive" | "both" };
 
-export default function GoogleMapsLinks({ links, routeLabel, mode = "both" }: Props) {
+export default function GoogleMapsLinks({ links, routeLabel, mode = "both", previewHelp = false }: Props) {
   const nl = useCurrentLocale() === "nl";
   if (!links) return null;
 
   const start = <div className="route-navigation-actions route-start-actions">
       {links.googleStartUrl && <a className="google-maps-button google-start-button" href={links.googleStartUrl} referrerPolicy="no-referrer">
-        {nl ? "Naar startpunt met Google Maps" : "Navigate to start in Google Maps"} ↗
+        {mode === "start" ? "Google Maps" : nl ? "Naar startpunt met Google Maps" : "Navigate to start in Google Maps"} ↗
       </a>}
       {links.wazeUrl && <a className="google-maps-button waze-start-button" href={links.wazeUrl} referrerPolicy="no-referrer">
-        {nl ? "Naar startpunt met Waze" : "Navigate to start in Waze"} ↗
+        {mode === "start" ? "Waze" : nl ? "Naar startpunt met Waze" : "Navigate to start in Waze"} ↗
       </a>}
     </div>;
   const drive = <div className="route-navigation-actions">
@@ -23,7 +23,23 @@ export default function GoogleMapsLinks({ links, routeLabel, mode = "both" }: Pr
       </a>
     </div>;
   if (mode === "start") return start;
-  if (mode === "drive") return drive;
+  if (mode === "drive") {
+    if (!previewHelp) return drive;
+    // Keep the route stops and finish. Let Maps resolve the origin on the phone.
+    const retry = new URL(links.googleUrl);
+    retry.searchParams.delete("origin");
+    return <>
+      {drive}
+      <details className="guide-more preview-help">
+        <summary>{nl ? "Zie je alleen Voorbeeld?" : "Only seeing Preview?"}</summary>
+        <p>{nl
+          ? "Sta je veilig bij de start? Geef Google Maps toegang tot je locatie en probeer opnieuw op je telefoon."
+          : "Parked at the start? Allow location in Google Maps and retry on your phone."}</p>
+        <a href={retry.toString()} referrerPolicy="no-referrer">{nl ? "Opnieuw vanaf mijn locatie" : "Retry from my location"} ↗</a>
+        {links.googleStartUrl && <a href={links.googleStartUrl} referrerPolicy="no-referrer">{nl ? "Eerst naar het startpunt" : "Get to the start first"} ↗</a>}
+      </details>
+    </>;
+  }
 
   return <section className="google-maps-links route-navigation" aria-label={nl ? "Routenavigatie" : "Route navigation"}>
     <div className="route-navigation-heading">

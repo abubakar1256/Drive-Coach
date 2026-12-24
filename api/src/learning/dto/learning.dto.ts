@@ -34,10 +34,8 @@ export class UpdatePracticeSessionDto {
 }
 
 export class CreateReflectionDto {
-  @IsOptional()
-  @IsString()
-  @MaxLength(40)
-  overallFeeling?: string;
+  @IsIn(["very_good","good","okay","difficult","very_difficult"])
+  overallFeeling!: string;
 
   @IsOptional()
   @IsArray()

@@ -17,8 +17,8 @@ test('GPS reliability rejects weak, stale, future and invalid fixes; distance us
  assert.equal(location.distanceToPracticeRoute([5,50],[]),Infinity);
 });
 
-function harness(){
- const states=[],refs=[],deps=[],maps=[];let si=0,ri=0,ei=0,queued=[],tree;
+function harness(interactive=true){
+ const states=[],refs=[],deps=[],maps=[],markers=[];let si=0,ri=0,ei=0,queued=[],tree;
  const oldDocument=global.document,oldToken=process.env.NEXT_PUBLIC_MAPBOX_TOKEN;
  global.document={createElement:()=>({appendChild(){},setAttribute(){},addEventListener(){},classList:{toggle(){}},hidden:false})};process.env.NEXT_PUBLIC_MAPBOX_TOKEN='synthetic-map-token';
  class FakeMap{
@@ -31,7 +31,7 @@ function harness(){
   easeTo(options){this.moves.push(options);}
   remove(){}
  }
- class Marker{constructor({element}){this.element=element;}setLngLat(){return this;}addTo(){return this;}getElement(){return this.element;}remove(){}}
+ class Marker{constructor({element}){this.element=element;markers.push(element);}setLngLat(){return this;}addTo(){return this;}getElement(){return this.element;}remove(){}}
  class Bounds{constructor(a,b){this.points=[a,b];}extend(p){this.points.push(p);return this;}}
  const component=load('app/routes/MapboxRouteMap.tsx',{
   react:{...React,useState:initial=>{const i=si++;if(!(i in states))states[i]=initial;return[states[i],v=>states[i]=typeof v==='function'?v(states[i]):v];},useRef:initial=>{const i=ri++;return refs[i]??={current:i===0?{}:initial};},useEffect:(fn,next)=>{const i=ei++;if(!deps[i]||next.some((v,j)=>v!==deps[i][j])){deps[i]=next;queued.push(fn);}}},
@@ -39,10 +39,10 @@ function harness(){
   '../../lib/useLocale':{useCurrentLocale:()=> 'en'},'../../lib/route-utils':utils,'../../lib/practice-location':location,
  }).default;
  const centre={routeCoordinates:route,roadGeometry:route,routePoints:route.map(([longitude,latitude])=>({longitude,latitude}))};
- const props={centre,selectedIndex:0,onSelect:()=>{},livePosition:null,liveTrack:[],tracking:false};
+ const props={centre,selectedIndex:0,onSelect:interactive?()=>{}:undefined,livePosition:null,liveTrack:[],tracking:false};
  function render(next={}){Object.assign(props,next);si=ri=ei=0;queued=[];tree=component(props);queued.forEach(fn=>fn());return tree;}
  render();maps[0].events.load();render();
- return{map:maps[0],maps,render,text:()=>text(tree),button:name=>nodes(tree).find(n=>n.type==='button'&&text(n)===name),restore(){global.document=oldDocument;if(oldToken===undefined)delete process.env.NEXT_PUBLIC_MAPBOX_TOKEN;else process.env.NEXT_PUBLIC_MAPBOX_TOKEN=oldToken;}};
+ return{map:maps[0],maps,markers,render,text:()=>text(tree),button:name=>nodes(tree).find(n=>n.type==='button'&&text(n)===name),restore(){global.document=oldDocument;if(oldToken===undefined)delete process.env.NEXT_PUBLIC_MAPBOX_TOKEN;else process.env.NEXT_PUBLIC_MAPBOX_TOKEN=oldToken;}};
 }
 
 test('GPS cannot replace the full-route overview with an unrelated location',()=>{
@@ -63,4 +63,17 @@ test('follow is explicit, pauses for manual map movement, and cannot follow a fi
   h.map.events.dragstart();h.render();h.render({livePosition:[5.003,50.003]});assert.equal(h.map.moves.length,2);
   assert.equal(h.button('Follow my position').props['aria-pressed'],false);
  }finally{h.restore();}
+});
+
+test('a practice loop draws all roads with only its shared start and finish marker',()=>{
+ const h=harness(false);
+ try {
+  assert.equal(h.markers.length,1);
+  assert.match(h.markers[0].className,/mapbox-endpoint-marker/);
+  assert.doesNotMatch(h.text(),/shaping points|Follow my position|points are not stops/i);
+  assert.equal(h.map.sources['practice-route'].data.features[0].geometry.coordinates,route);
+  h.render({tracking:true,livePosition:[5.001,50.001]});
+  assert.ok(h.button('Follow my position'));
+  assert.equal(h.markers.length,2);
+ } finally {h.restore();}
 });

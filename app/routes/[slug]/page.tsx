@@ -50,7 +50,7 @@ export default async function RoutePage({ params }: { params: { slug: string } }
     <main className="route-page">
       <PageViewTracker eventType="ROUTE_VIEW" centreSlug={centre.slug} routeSlug={params.slug} />
       <nav className="nav shell inner-nav"><Link className="brand" href="/"><span className="brand-mark"><span /></span><span>Drive <span className="brand-accent">Coach</span></span></Link><LocalizedNavLinks items={[{ href: "/#how-it-works", label: "howItWorks" }, { href: "/centres", label: "testCentres" }, { href: "/#pricing", label: "pricing" }]} /><div className="nav-actions"><LanguageSwitcher refreshOnChange={false} /><AccountNavLink /><PlanAccessLink unlock /></div><MobileMenu links={[{ href: "/#how-it-works", label: "How it works" }, { href: "/centres", label: "Test centres" }, { href: "/#pricing", label: "Pricing" }, { href: "/account", label: "My account" }]} /></nav>
-      <section className="route-detail shell"><Link className="back-link" href={`/centres/${centre.slug}`}>← {centre.name}</Link><RouteExperience key={params.slug} centre={centre} routeId={apiRoute.id} pointCount={catalogue?.routes?.find(route => route.slug === params.slug)?.pointCount} initialDriving={apiRoute.driving} routeSlug={params.slug} routeLabel={routeName} sourceLabel={apiRoute.sourceLabel} nextRoute={progression.next} /></section>
+      <section className="route-detail shell"><Link className="back-link" href={`/centres/${centre.slug}`}>← {centre.name}</Link><RouteExperience key={params.slug} centre={centre} routeId={apiRoute.id} initialDriving={apiRoute.driving} routeSlug={params.slug} routeLabel={routeName} sourceLabel={apiRoute.sourceLabel} nextRoute={progression.next} /></section>
       <SiteFooter />
     </main>
   );

@@ -23,7 +23,7 @@ function harness(options={}){
   react:{...React,useEffect:fn=>effects.push(fn),useRef:initial=>{const i=refCursor++;return refs[i]??=( {current:initial} );},useState:initial=>{const i=cursor++;if(!(i in states))states[i]=initial;return [states[i],value=>states[i]=typeof value==='function'?value(states[i]):value];}},
   'next/navigation':{useRouter:()=>({push:()=>{}})},
   'next/link':{__esModule:true,default:props=>React.createElement('a',props)},
-  '../practice/PointReflection':{__esModule:true,default:()=>null},
+  '../practice/RouteReflection':{__esModule:true,default:()=>null},
   './DrivePreparation':{__esModule:true,default:()=>null},
   '../../lib/clientSession':{authFetch:async(url,init)=>{calls.push({url,options:init});return {ok:true,json:async()=>url.endsWith('/me/practice-sessions')?(options.resumeSessions??[]):url.endsWith('/track')?{completionPct:23}:{id:'test-session',routeId:'route-a',completionPct:0}};}},
   '../../lib/i18n':{isLocale:()=>true},
@@ -36,14 +36,29 @@ function harness(options={}){
  let tree;
  function render(){cursor=0;refCursor=0;effects=[];tree=loaded.exports.default({routeLabel:'Route A',nextRoute:null,centreSlug:'alken',paidCentreAccess:false,practiceReady:options.practiceReady!==false,routeId:'route-a',routeSlug:'alken-a',onPositionUpdate:p=>positions.push(p),onTrackingChange:v=>tracking.push(v)});return tree;}
  render();
- if(!options.arrival){
-  nodes(tree).find(n=>n.type==='button'&&text(n).includes('at the start')).props.onClick();
-  render();
- }
  return {calls,watches,cleared,tracking,positions,render,runEffects:()=>effects.forEach(fn=>fn()),dialog:()=>nodes(tree).find(n=>n.type===Dialog).props,button:label=>nodes(tree).find(n=>n.type==='button'&&text(n).includes(label)),text:()=>text(tree),progress:()=>nodes(tree).find(n=>n.type==='progress')?.props.value??0,restore:()=>{global.window=oldWindow;global.fetch=oldFetch;if(oldNavigator)Object.defineProperty(global,'navigator',oldNavigator);else delete global.navigator;}};
 }
 test('Start opens consent first; cancel performs no session or location request',()=>{
  const h=harness();try{h.button('Start practice').props.onClick();h.render();assert.equal(h.dialog().open,true);assert.equal(h.calls.length,0);assert.equal(h.watches.length,0);h.dialog().onClose();h.render();assert.equal(h.dialog().open,false);assert.equal(h.calls.length,0);}finally{h.restore();}
+});
+
+test('retry after denied GPS asks for consent again and resumes the same session',async()=>{
+ const h=harness();
+ try{
+  h.button('Start practice').props.onClick();h.render();h.dialog().onEnable();await flush();h.render();
+  h.watches[0].error({code:1});h.render();
+  assert.match(h.text(),/Location permission denied/);
+  h.button('Enable optional GPS tracking').props.onClick();h.render();
+  assert.equal(h.dialog().open,true);
+  assert.equal(h.watches.length,1);
+  h.dialog().onEnable();h.render();
+  assert.equal(h.calls.length,1);
+  h.watches[1].ok({timestamp:Date.now(),coords:{latitude:50,longitude:5,accuracy:8,speed:0}});
+  await flush();h.render();
+  assert.match(h.text(),/GPS · Live/);
+  assert.equal(h.progress(),23);
+  assert.equal(h.calls.at(-1).url,'/api/v1/practice-sessions/test-session/track');
+ }finally{h.restore();}
 });
 test('continue without GPS starts practice without requesting or collecting location',async()=>{
  const h=harness();try{h.button('Start practice').props.onClick();h.render();h.dialog().onWithoutGps();await flush();h.render();assert.equal(h.calls.length,1);assert.equal(h.watches.length,0);assert.equal(h.progress(),0);assert.match(h.text(),/No location points are being collected/);}finally{h.restore();}
@@ -73,9 +88,9 @@ test('weak, stale and impossible GPS never move the practice map or claim a reli
 test('an active recording gives a navigation next step, and ending without driving never claims completion',async()=>{
  const h=harness();try{
   h.button('Start practice').props.onClick();h.render();h.dialog().onWithoutGps();await flush();h.render();
-  assert.match(h.text(),/Follow your route/);assert.match(h.text(),/Open Google Maps and tap Start/);assert.match(h.text(),/Browser GPS may pause/);
+  assert.match(h.text(),/Step 2 of 3/);assert.match(h.text(),/Follow your route/);assert.match(h.text(),/Open Google Maps and tap Start/);assert.match(h.text(),/Browser GPS may pause/);
   assert.equal(h.button('Complete practice'),undefined);
-  h.button('End practice').props.onClick();await flush();h.render();assert.match(h.text(),/full route has not been followed/);assert.equal(h.progress(),0);
+  h.button('End practice').props.onClick();await flush();h.render();assert.match(h.text(),/Step 3 of 3/);assert.match(h.text(),/full route has not been followed/);assert.equal(h.progress(),0);
  }finally{h.restore();}
 });
 for(const [code,expected] of [[1,/Location permission denied/],[2,/location is unavailable/],[3,/GPS request timed out/]])test(`GPS error ${code} has its own message and stops tracking`,async()=>{
@@ -107,17 +122,35 @@ test('a late restore response cannot overwrite a session just started by the use
  }finally{h.restore();}
 });
 
-test('arrival and setup stay separate from location consent and recording',()=>{
- const h=harness({arrival:true});
- try{
-  assert.match(h.text(),/Get to the start point/);
-  assert.equal(h.button('Start practice'),undefined);
-  h.button('at the start').props.onClick();h.render();
+test('first screen offers directions and practice without an intermediate setup step',()=>{
+ const h=harness();
+ try {
+  const tree=h.render();
+  assert.match(h.text(),/Step 1 of 3.*Get to the start point/);
+  assert.doesNotMatch(h.text(),/Prepare to drive|I’m at the start/);
+  assert.deepEqual(nodes(tree).filter(n=>n.props?.mode).map(n=>n.props.mode),['start','drive']);
   assert.ok(h.button('Start practice'));
   assert.equal(h.button('End practice'),undefined);
-  h.button('Directions to the start').props.onClick();h.render();
-  assert.equal(h.button('Start practice'),undefined);
   assert.equal(h.calls.length,0);
   assert.equal(h.watches.length,0);
  }finally{h.restore();}
+});
+
+test('preparation voice reminder stays outside the closed checklist with existing plan access',()=>{
+ const {renderToStaticMarkup}=require('react-dom/server');
+ const filename=path.resolve(__dirname,'../app/routes/DrivePreparation.tsx');
+ for(const locale of ['en','nl']){
+  const loaded=new Module(filename,module);
+  loaded.require=id=>id==='../../lib/useLocale'?{useCurrentLocale:()=>locale}:require(id);
+  loaded._compile(ts.transpileModule(fs.readFileSync(filename,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,filename);
+  const render=(paid,active=false)=>renderToStaticMarkup(React.createElement(loaded.exports.default,{paid,active,feedback:null},'Coach tips'));
+  const html=render(true);
+  const label=locale==='en'?'Play preparation reminder ♪':'Luister naar de voorbereiding ♪';
+  assert.ok(html.split('<details')[0].includes(label));
+  assert.doesNotMatch(html,/<details[^>]* open/);
+  assert.equal(html.match(/type="checkbox"/g).length,4);
+  assert.match(html,/<details.*Coach tips<\/details>/);
+  assert.ok(!render(false).includes(label));
+  assert.ok(!render(true,true).includes(label));
+ }
 });

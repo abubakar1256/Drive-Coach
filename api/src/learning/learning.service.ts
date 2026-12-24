@@ -90,7 +90,10 @@ export class LearningService {
   }
 
   async driveReport(userId: string, id: string) {
-    const session = await this.prisma.practiceSession.findFirst({ where: { id, userId }, include: { route: { select: { name: true, slug: true } } } });
+    const session = await this.prisma.practiceSession.findFirst({ where: { id, userId }, include: {
+      route: { select: { name: true, slug: true, centre: {select: {slug:true}} } },
+      reflection: { select: { userId: true } }
+    } });
     if (!session) throw new NotFoundException("Practice session not found");
     const samples = await this.prisma.practiceTrackPoint.findMany({ where: { sessionId: id }, orderBy: { recordedAt: "asc" }, take: 20001 });
     const truncated = samples.length > 20000;
@@ -99,7 +102,8 @@ export class LearningService {
     catch (error) { if (error instanceof ForbiddenException || error instanceof NotFoundException) routeVisible = false; else throw error; }
     const report = buildDriveReport(session, samples.slice(0, 20000));
     // A historical practice report is not a back door to an expired paid route.
-    return { id, route: session.route, ...report, geometry: routeVisible ? report.geometry : [], routeVisible, truncated };
+    return { id, route: session.route, ...report, completed: session.completionKind === "COMPLETED" && !!session.completedAt,
+      reflected: session.reflection?.userId === userId, geometry: routeVisible ? report.geometry : [], routeVisible, truncated };
   }
 
   async saveDriveReview(userId: string, id: string, dto: SaveDriveReviewDto) {
@@ -237,7 +241,7 @@ export class LearningService {
       const updated = await tx.practiceSession.update({ where: { id }, data: { notes: dto.notes ?? session.notes, ...(dto.complete ? { completedAt: new Date(), durationSec: Math.max(0, Math.floor((Date.now() - session.startedAt.getTime()) / 1000)), completionPct, completionKind: finished ? "COMPLETED" : "ENDED" } : {}) } });
       if (dto.complete) {
         await tx.auditLog.create({ data: { userId, action: "PRACTICE_ENDED", entity: "PracticeSession", entityId: id, metadata: { completionPct, routeFollowingOnly: true } } });
-        await tx.notification.createMany({ data: [{ userId, type: "PRACTICE_ENDED", title: "Practice saved", body: `Your route-following progress was ${completionPct}%. Add a self-reflection when ready.`, dedupeKey: `practice-ended:${id}` }], skipDuplicates: true });
+        await tx.notification.createMany({ data: [{ userId, type: "PRACTICE_ENDED", title: "Practice saved", body: `Your route-following progress was ${completionPct}%.${finished ? " Add your route reflection when parked." : ""}`, dedupeKey: `practice-ended:${id}` }], skipDuplicates: true });
         if (finished) await tx.routeAssignment.updateMany({ where: { routeId: session.routeId, completedAt: null, enrollment: { studentId: userId, status: "ACTIVE" } }, data: { completedAt: new Date() } });
       }
       return { success: true, ...updated };
@@ -245,13 +249,22 @@ export class LearningService {
   }
 
   async saveReflection(userId: string, sessionId: string, dto: CreateReflectionDto) {
-    const session = await this.query('SELECT "id" FROM "PracticeSession" WHERE "id" = $1 AND "userId" = $2', sessionId, userId);
-    if (!session[0]) throw new NotFoundException("Practice session not found");
+    const session = await this.prisma.practiceSession.findFirst({
+      where: { id:sessionId, userId }, select: { completedAt:true, completionKind:true, routeId:true }
+    });
+    if (!session) throw new NotFoundException("Practice session not found");
+    if (!session.completedAt || session.completionKind !== "COMPLETED")
+      throw new ConflictException("Complete the whole route before reflecting.");
+    if (!dto.overallFeeling) throw new BadRequestException("Choose how the drive went.");
+    await this.routeAccess.requireAccess(userId, session.routeId);
     const speedingObserved = dto.observedSpeedKph !== undefined && dto.speedLimitKph !== undefined && dto.observedSpeedKph > dto.speedLimitKph;
-    await this.prisma.$executeRawUnsafe('INSERT INTO "SelfReflection" ("id", "sessionId", "userId", "speedCompliance", "rightOfWayConfidence", "roundaboutConfidence", "laneChangeConfidence", "observedSpeedKph", "speedLimitKph", "flaggedSpeeding", "missedRightOfWay", "overallFeeling", "difficultyCategories", "difficultyDetails", "instructorFeedback", "instructorCategories", "instructorNotes", "notes", "updatedAt") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17,$18,NOW()) ON CONFLICT ("sessionId") DO UPDATE SET "speedCompliance"=$4,"rightOfWayConfidence"=$5,"roundaboutConfidence"=$6,"laneChangeConfidence"=$7,"observedSpeedKph"=$8,"speedLimitKph"=$9,"flaggedSpeeding"=$10,"missedRightOfWay"=$11,"overallFeeling"=$12,"difficultyCategories"=$13,"difficultyDetails"=$14::jsonb,"instructorFeedback"=$15,"instructorCategories"=$16,"instructorNotes"=$17,"notes"=$18,"updatedAt"=NOW()', randomUUID(), sessionId, userId, dto.speedCompliance ?? null, dto.rightOfWayConfidence ?? null, dto.roundaboutConfidence ?? null, dto.laneChangeConfidence ?? null, dto.observedSpeedKph ?? null, dto.speedLimitKph ?? null, dto.flaggedSpeeding || speedingObserved, dto.missedRightOfWay ?? false, dto.overallFeeling ?? null, dto.difficultyCategories ?? [], JSON.stringify(dto.difficultyDetails ?? {}), dto.instructorFeedback ?? null, dto.instructorCategories ?? [], dto.instructorNotes ?? null, dto.notes ?? null);
-    await this.recordWeaknesses(userId, sessionId, dto, speedingObserved);
-    await this.audit(userId, "REFLECTION_SAVED", "PracticeSession", sessionId);
-    return { success: true, sessionId, recommendations: this.recommendations(dto), coach: await this.driveCoach(userId) };
+    return this.prisma.$transaction(async tx => {
+      const inserted = await tx.$executeRawUnsafe('INSERT INTO "SelfReflection" ("id", "sessionId", "userId", "speedCompliance", "rightOfWayConfidence", "roundaboutConfidence", "laneChangeConfidence", "observedSpeedKph", "speedLimitKph", "flaggedSpeeding", "missedRightOfWay", "overallFeeling", "difficultyCategories", "difficultyDetails", "instructorFeedback", "instructorCategories", "instructorNotes", "notes", "updatedAt") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17,$18,NOW()) ON CONFLICT ("sessionId") DO NOTHING', randomUUID(), sessionId, userId, dto.speedCompliance ?? null, dto.rightOfWayConfidence ?? null, dto.roundaboutConfidence ?? null, dto.laneChangeConfidence ?? null, dto.observedSpeedKph ?? null, dto.speedLimitKph ?? null, dto.flaggedSpeeding || speedingObserved, dto.missedRightOfWay ?? false, dto.overallFeeling ?? null, dto.difficultyCategories ?? [], JSON.stringify(dto.difficultyDetails ?? {}), dto.instructorFeedback ?? null, dto.instructorCategories ?? [], dto.instructorNotes ?? null, dto.notes ?? null);
+      if (!inserted) return { success:true, sessionId, alreadySaved:true };
+      await this.recordWeaknesses(tx, userId, sessionId, dto, speedingObserved);
+      await tx.auditLog.create({data:{userId,action:"REFLECTION_SAVED",entity:"PracticeSession",entityId:sessionId}});
+      return { success:true, sessionId, recommendations:this.recommendations(dto) };
+    });
   }
 
   async recordTrackPoint(userId: string, sessionId: string, dto: CreateTrackPointDto) {
@@ -282,7 +295,7 @@ export class LearningService {
     });
   }
 
-  private async recordWeaknesses(userId: string, sessionId: string, dto: CreateReflectionDto, speedingObserved: boolean) {
+  private async recordWeaknesses(tx: Prisma.TransactionClient, userId: string, sessionId: string, dto: CreateReflectionDto, speedingObserved: boolean) {
     const codes = new Set<string>();
     const categories = new Set([...(dto.difficultyCategories ?? []), ...(dto.instructorCategories ?? [])]);
     if (speedingObserved || dto.flaggedSpeeding || (dto.speedCompliance ?? 5) <= 2) codes.add("SPEED_TOO_FAST_ZONE");
@@ -306,13 +319,13 @@ export class LearningService {
     if (notes.includes("mirror") || notes.includes("spiegel")) codes.add("OBS_MIRRORS");
     if (notes.includes("blind")) codes.add("OBS_BLIND_SPOT");
     if (notes.includes("junction") || notes.includes("kruispunt")) codes.add("JUNCTION_OBSERVATION");
-    const weaknesses = await this.query('SELECT w."id", w."code", w."skillId" FROM "Weakness" w WHERE w."code" = ANY($1::text[]) AND w."active" = true', [...codes]);
+    const weaknesses = await tx.$queryRawUnsafe<Row[]>('SELECT w."id", w."code", w."skillId" FROM "Weakness" w WHERE w."code" = ANY($1::text[]) AND w."active" = true', [...codes]);
     const skillIds = new Set<string>();
     for (const weakness of weaknesses) {
       skillIds.add(weakness.skillId);
-      await this.prisma.$executeRawUnsafe('INSERT INTO "UserWeaknessHistory" ("id", "userId", "weaknessId", "occurrenceCount", "lastSeenAt", "lastSessionId") VALUES ($1,$2,$3,1,NOW(),$4) ON CONFLICT ("userId", "weaknessId") DO UPDATE SET "occurrenceCount" = "UserWeaknessHistory"."occurrenceCount" + 1, "lastSeenAt" = NOW(), "lastSessionId" = $4', randomUUID(), userId, weakness.id, sessionId);
+      await tx.$executeRawUnsafe('INSERT INTO "UserWeaknessHistory" ("id", "userId", "weaknessId", "occurrenceCount", "lastSeenAt", "lastSessionId") VALUES ($1,$2,$3,1,NOW(),$4) ON CONFLICT ("userId", "weaknessId") DO UPDATE SET "occurrenceCount" = "UserWeaknessHistory"."occurrenceCount" + 1, "lastSeenAt" = NOW(), "lastSessionId" = $4', randomUUID(), userId, weakness.id, sessionId);
     }
-    for (const skillId of skillIds) await this.prisma.$executeRawUnsafe('INSERT INTO "UserSkillProgress" ("id", "userId", "skillId", "practiceCount", "weaknessCount", "lastPractisedAt") VALUES ($1,$2,$3,1,$4,NOW()) ON CONFLICT ("userId", "skillId") DO UPDATE SET "practiceCount" = "UserSkillProgress"."practiceCount" + 1, "weaknessCount" = "UserSkillProgress"."weaknessCount" + $4, "lastPractisedAt" = NOW()', randomUUID(), userId, skillId, 1);
+    for (const skillId of skillIds) await tx.$executeRawUnsafe('INSERT INTO "UserSkillProgress" ("id", "userId", "skillId", "practiceCount", "weaknessCount", "lastPractisedAt") VALUES ($1,$2,$3,1,$4,NOW()) ON CONFLICT ("userId", "skillId") DO UPDATE SET "practiceCount" = "UserSkillProgress"."practiceCount" + 1, "weaknessCount" = "UserSkillProgress"."weaknessCount" + $4, "lastPractisedAt" = NOW()', randomUUID(), userId, skillId, 1);
   }
 
   private sessionShape(row: Row) {
