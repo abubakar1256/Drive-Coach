@@ -10,11 +10,11 @@ import {labels} from "../../lib/point-skills";
 type Series={
   wait?:{reason:"cooldown"|"allowance";remainingMs:number}|null;
   series:string;ownerId:string;steps:{letter:string;slug:string;done:boolean;sessionId:string|null;reflected:boolean;skills:string[]}[];
-  reviewed:boolean;complete:boolean;focus:string[];extra:string[];pointCount:number;configured:boolean;latestId:string|null;
+  practiceBased?:boolean;reviewed:boolean;complete:boolean;focus:string[];extra:string[];pointCount:number;configured:boolean;latestId:string|null;
 };
 const API=process.env.NEXT_PUBLIC_API_URL??"/api/v1";
 
-export default function RouteEPanel({slug,paid,checking,accessError=false}:{slug:string;paid:boolean;checking:boolean;accessError?:boolean}){
+export default function RouteEPanel({slug,routeCount,paid,checking,accessError=false}:{slug:string;routeCount:number;paid:boolean;checking:boolean;accessError?:boolean}){
   const nl=useCurrentLocale()==="nl";
   const [data,setData]=useState<Series|null>(null), [error,setError]=useState("");
   const [focus,setFocus]=useState<string[]>([]), [parked,setParked]=useState(false), [editing,setEditing]=useState(false);
@@ -99,12 +99,15 @@ export default function RouteEPanel({slug,paid,checking,accessError=false}:{slug
   }, [slug]);
 
   const count = data?.steps.filter(step => step.reflected).length ?? 0;
+  const total = data?.steps.length ?? routeCount;
+  const routeRange = total === 1 ? "Route A" : `A–${"ABCD"[total-1]}`;
+  const units = total === 1 ? (nl ? "reflectie" : "reflection") : (nl ? "reflecties" : "reflections");
   const status = accessError || (error && !data) ? (nl ? "Opnieuw proberen" : "Retry")
     : checking || (paid && !data) ? "…"
     : !paid ? (nl ? "Vergrendeld" : "Locked")
     : data?.latestId ? (nl ? "Bekijk route" : "View route")
     : data?.reviewed ? (nl ? "Bekijk opties" : "View options")
-    : `${count}/4 ${nl ? "reflecties" : "reflections"}`;
+    : `${count}/${total} ${units}`;
 
   return <details id="route-e" className="route-e">
     <summary className="centre-run">
@@ -113,7 +116,9 @@ export default function RouteEPanel({slug,paid,checking,accessError=false}:{slug
       <span className="centre-progress">{status}</span>
     </summary>
     <div className="route-e-content">
-    <p>{nl?"Voltooi A–D met GPS en vul na elke rit één zelfreflectie in wanneer je veilig geparkeerd staat. Na vier reflecties kun je Route E maken.":"Finish A–D with GPS. Once parked, save one self-reflection per route. All four unlock your personal Route E."}</p>
+    <p>{nl
+      ? `Voltooi ${routeRange} met GPS. Vul na elke rit één zelfreflectie in zodra je veilig geparkeerd staat.`
+      : `Finish ${routeRange} with GPS. Once parked, save one self-reflection per route to unlock Route E.`}</p>
     {accessError ? <p>{nl?"Controleer hierboven je toegang opnieuw.":"Retry the access check above."}</p> : checking||paid&&!data&&!error?<p role="status">{nl?"Voortgang laden…":"Loading progress…"}</p>:!paid?
       <Link href="/#pricing">{nl?"Kies Basic voor dit centrum of Premium":"Choose Basic for this centre or Premium"} →</Link>:data&&<>
       <div className="series-steps">{data.steps.map(step=><Link key={step.letter} href={step.done&&step.sessionId?"/practice/"+step.sessionId+"#route-reflection":"/routes/"+step.slug}>
@@ -130,7 +135,8 @@ export default function RouteEPanel({slug,paid,checking,accessError=false}:{slug
           <div className="series-focus">{Object.keys(labels).map(code=><button key={code} type="button" aria-pressed={focus.includes(code)}
             onClick={()=>setFocus(list=>list.includes(code)?list.filter(k=>k!==code):[...list,code])}>{focus.includes(code)?"✓ ":""}{skill(code)}</button>)}</div>
         </fieldset>:<p><strong>{nl?"Mijn focus":"My focus"} · </strong>{data.focus.map(skill).join(", ")||(nl?"Algemene oefening":"General practice")} <button className="series-edit" disabled={busy} onClick={()=>setEditing(true)}>{nl?"Aanpassen":"Adjust focus"}</button></p>}
-        {!editing&&<p>{data.pointCount<2?(nl?"Er zijn nog onvoldoende gecontroleerde punten of een vertrekpunt ontbreekt.":"This centre still needs a reviewed start or more verified points."):!data.configured?(nl?"Routegeneratie is tijdelijk gepauzeerd.":"New route generation is paused."):(nl?
+        {!editing&&<p>{data.pointCount<2?(nl?"Er zijn nog onvoldoende gecontroleerde punten of een vertrekpunt ontbreekt.":"This centre still needs a reviewed start or more verified points."):!data.configured?(nl?"Routegeneratie is tijdelijk gepauzeerd.":"New route generation is paused."):data.practiceBased?
+          (nl?"Route E gebruikt oefenwegen van dit centrum en keert terug naar het startpunt van Route A.":"Route E uses this centre’s practice roads and returns to the start of Route A."):(nl?
           `We kiezen 2–3 van ${data.pointCount} gecontroleerde punten en keren terug naar het vertrekpunt. We zoeken naar rotondes, kruispunten en rijstrookwissels waar mogelijk. Andere doelen bespreek je met je begeleider.`:
           `We’ll select 2–3 of ${data.pointCount} reviewed points and return to the start. We look for reported roundabouts, junctions and merges where possible. Review other goals with your instructor.`)}</p>}
         <label className="series-parked"><input type="checkbox" disabled={busy} checked={parked} onChange={e=>setParked(e.target.checked)}/>{nl?"Ik sta veilig geparkeerd of rij niet.":"I’m safely parked or not driving."}</label>

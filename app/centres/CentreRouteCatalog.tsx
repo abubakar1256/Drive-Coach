@@ -91,9 +91,7 @@ export default function CentreRouteCatalog({ initialCentre }: { initialCentre: A
           <span>Route</span><span>{nl ? "Duur" : "Duration"}</span><span>{nl ? "Actie" : "Action"}</span>
         </div>
         <ul aria-busy={checking}>{routes.slice(0, 4).map(routeRow)}</ul>
-        {routes.length >= 4
-          ? <RouteEPanel slug={centre.slug} paid={paid} checking={checking || error} accessError={error} />
-          : <p id="route-e">{nl ? "Route E is hier nog niet beschikbaar." : "Route E is not yet available here."}</p>}
+        <RouteEPanel slug={centre.slug} routeCount={Math.min(routes.length, 4)} paid={paid} checking={checking || error} accessError={error} />
         {routes.length > 4 && <details className="centre-fold">
           <summary>{nl ? "Meer oefenroutes" : "More practice routes"} ({routes.length - 4})</summary>
           <ul>{routes.slice(4).map((route, i) => routeRow(route, i + 4))}</ul>

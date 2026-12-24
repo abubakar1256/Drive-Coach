@@ -46,30 +46,39 @@ test('eligible next route opens only its own slug; completion is not claimed bef
   assert.match(prompt(true), /href="\/routes\/alken-b"/);
   assert.match(prompt(true), /safely parked/);
   assert.doesNotMatch(prompt(false, false), /Completed/);
-  assert.match(prompt(true, true, null), /last published route/);
+  assert.match(prompt(true, true, null), /Route E/);
   assert.doesNotMatch(prompt(true, true, null), /href="\/routes/);
 });
-test('Route D leads to the personal review even if other public routes exist',()=>{
+test('Last fixed route leads to Route E at each catalogue size, even with extras',()=>{
   const component = load('app/routes/NextRoutePrompt.tsx', {
     '../../lib/useLocale': {useCurrentLocale: () => 'nl'},
     '../../lib/route-progression': helpers,
     'next/link': {__esModule: true, default: props => React.createElement('a', props)},
   }).default;
-  const html=renderToStaticMarkup(React.createElement(component,{routeLabel:'Route D',centreSlug:'alken',paidCentreAccess:true,completed:true,nextRoute:{slug:'other',label:'Extra 1'}}));
-  assert.match(html,/Route D voltooid/);assert.match(html,/zelfreflectie/);
-  assert.match(html,/href="\/centres\/alken#route-e"/);assert.doesNotMatch(html,/routes\/other/);
+  for(const letter of 'ABCD'){
+    const nextRoute=letter==='D'?{slug:'other',label:'Extra 1'}:null;
+    const html=renderToStaticMarkup(React.createElement(component,{routeLabel:'Route '+letter,centreSlug:'alken',paidCentreAccess:true,completed:true,nextRoute}));
+    assert.ok(html.includes('Route '+letter+' voltooid'));assert.match(html,/zelfreflectie/);
+    assert.match(html,/href="\/centres\/alken#route-e"/);assert.doesNotMatch(html,/routes\/other/);
+  }
 });
-test('Route E shows the review after four completions and only offers generation after saving',()=>{
-  function render({paid=true,complete=true,reviewed=false,latestId=null,configured=true,locale='en',wait=null}={}){
+test('Route E reflects each catalogue size and only offers generation after saving',()=>{
+  function render({total=4,paid=true,complete=true,reviewed=false,latestId=null,configured=true,locale='en',wait=null}={}){
     let i=0;
-    const state=[{wait,complete,reviewed,latestId,configured,steps:steps.map((s,j)=>({...s,letter:'ABCD'[j],sessionId:'drive-'+j,reflected:reviewed,done:complete||j<3,skills:['roundabouts']})),extra:[],focus:['roundabouts'],pointCount:32},'', ['roundabouts'],true,!reviewed,false,0,wait?.remainingMs??0,0];
+    const state=[{wait,complete,reviewed,latestId,configured,steps:steps.slice(0,total).map((s,j)=>({...s,letter:'ABCD'[j],sessionId:'drive-'+j,reflected:reviewed,done:complete||j<3,skills:['roundabouts']})),extra:[],focus:['roundabouts'],pointCount:32},'', ['roundabouts'],true,!reviewed,false,0,wait?.remainingMs??0,0];
     const component=load('app/centres/RouteEPanel.tsx',{
       '../../lib/point-skills':load('lib/point-skills.ts'),
       react:{...React,useEffect:()=>{},useState:v=>[state[i++]??v,()=>{}],useRef:current=>({current})},
       '../../lib/clientSession':{},'./route-e.css':{},'../../lib/useLocale':{useCurrentLocale:()=>locale},
       'next/link':{__esModule:true,default:props=>React.createElement('a',props)}
     }).default;
-    return renderToStaticMarkup(React.createElement(component,{slug:'alken',paid,checking:false}));
+    return renderToStaticMarkup(React.createElement(component,{slug:'alken',routeCount:total,paid,checking:false}));
+  }
+  for(const total of [1,2,3,4]){
+    const html=render({total,complete:false});
+    assert.ok(html.includes('0/'+total+' reflection'));
+    assert.ok(html.includes(total===1?'Finish Route A':'Finish A–'+'ABCD'[total-1]));
+    assert.doesNotMatch(html,/Create Route E/);
   }
   assert.match(render({paid:false}),/Choose Basic/);
   assert.match(render({complete:false}), /<details id="route-e".*Personalized.*0\/4 reflections/);
@@ -208,11 +217,12 @@ test('actual practice handlers retain confirmed next-step after reflection, but 
   } finally {global.window = previousWindow;}
 });
 
-test('fourth whole-drive reflection saves once, rechecks progress and generates E with consent',async()=>{
+test('final fixed-route reflection saves once, rechecks progress and generates E with consent',async()=>{
   const prior=global.window;
   global.window={addEventListener(){},removeEventListener(){}};
   try {
-    for (const done of [2,3]) {
+    for (const [total,done] of [[1,0],[2,1],[3,2],[4,2],[4,3]]) {
+      const last=total-1;
       let cursor=0, effect, stored=false, generated=0, submitted=0;
       const states=[],ref={current:0};
       const component=load('app/practice/RouteReflection.tsx',{
@@ -225,7 +235,7 @@ test('fourth whole-drive reflection saves once, rechecks progress and generates 
         'next/link':{__esModule:true,default:()=>null},
         '../../lib/clientSession':{authFetch:async(url,opts)=>{
           if(url.endsWith('/reflection')){
-            assert.equal(url,'/api/v1/practice-sessions/s3/reflection');
+            assert.equal(url,'/api/v1/practice-sessions/s'+last+'/reflection');
             assert.equal(JSON.parse(opts.body).overallFeeling,'good');
             stored=true;submitted++;
             return {ok:true,json:async()=>({success:true})};
@@ -234,12 +244,12 @@ test('fourth whole-drive reflection saves once, rechecks progress and generates 
             assert.equal(stored,true);assert.equal(JSON.parse(opts.body).consent,true);
             generated++;return {ok:true,json:async()=>({id:'new-e'})};
           }
-          return {ok:true,json:async()=>({ownerId:'me',series:'key',configured:true,pointCount:18,reviewed:stored&&done===3,
-            steps:[0,1,2,3].map(i=>({sessionId:'s'+i,reflected:i<done||i===3&&stored}))})};
+          return {ok:true,json:async()=>({ownerId:'me',series:'key',configured:true,pointCount:18,reviewed:stored&&done===last,
+            steps:[0,1,2,3].slice(0,total).map(i=>({sessionId:'s'+i,reflected:i<done||i===last&&stored}))})};
         }}
       }).default;
       const nodes=t=>Array.isArray(t)?t.flatMap(nodes):t&&typeof t==='object'?[t,...nodes(t.props?.children)]:[];
-      function render(){cursor=0;return nodes(component({sessionId:'s3',centreSlug:'bree'}));}
+      function render(){cursor=0;return nodes(component({sessionId:'s'+last,centreSlug:'bree'}));}
       render();const cleanup=effect();await new Promise(r=>setImmediate(r));
       assert.equal(render().find(n=>n.type==='fieldset').props.disabled,true);
       render().find(n=>n.type==='input').props.onChange({target:{checked:true}});
@@ -247,7 +257,7 @@ test('fourth whole-drive reflection saves once, rechecks progress and generates 
       const submit=render().find(n=>n.props?.className==='button button-full');
       assert.equal(submit.props.disabled,false);
       submit.props.onClick();await new Promise(r=>setImmediate(r));
-      assert.equal(submitted,1);assert.equal(generated,done===3?1:0);
+      assert.equal(submitted,1);assert.equal(generated,done===last?1:0);
       assert.equal(render().some(n=>n.type==='fieldset'),false);
       cleanup();
     }

@@ -1,21 +1,22 @@
 import { createHash } from "node:crypto";
-import type { CentreDeparture, OfficialPassagePoint } from "@prisma/client";
+import type { CentreDeparture, OfficialPassagePoint, Route, RoutePoint } from "@prisma/client";
 import { currentPassageSource } from "../exam-centres/passage-source-catalog";
 import { passageFingerprint } from "../exam-centres/official-passage-catalog";
 import { reviewedPassage } from "../routes/official-route-foundation.service";
 import { belgianCoordinate, coordinate, passageShapeIssues, type GeoPoint, type RouteAnchor } from "../routes/foundation-quality";
-import { geometryIssues, type Coordinate } from "../routes/route-quality";
+import { publishedRouteOrder, publishedRoutePolicy } from "../routes/published-route-policy";
+import { loopClosureIssues, geometryIssues, type Coordinate } from "../routes/route-quality";
 import { metres, snapshotDistance } from "./practice-progress";
-import { focusCodes, type PrivateSnapshot } from "./personalization-policy";
+import { coverageFingerprint, focusCodes, type PrivateSnapshot } from "./personalization-policy";
 
 export const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export const validFocus = (codes: unknown): string[] => Array.isArray(codes) ? focusCodes.filter(code => codes.includes(code)) : [];
-export type Passage = GeoPoint & { id:string; sequence:number; junction:string; sourceFingerprint:string; verifiedAt:string };
-export type Start = GeoPoint & { version:number; reviewedAt:string };
+export type Passage = GeoPoint & { id:string; sequence:number; junction:string; sourceFingerprint:string; verifiedAt:string|null };
+export type Start = GeoPoint & { version:number; reviewedAt:string|null };
 export type Choice = { passages:Passage[]; anchors:RouteAnchor[] };
 export type ExtraDrive = Omit<PrivateSnapshot,"source"> & {
   source:"PRIVATE_ROUTE_E"; centreSlug:string; series:string; departure:Start; passages:Passage[];
-  selection:string; pathHash:string;
+  selection:string; pathHash:string; practiceSource?:string;
 };
 export function reviewedPool(slug:string, start:CentreDeparture|null, rows:OfficialPassagePoint[]) {
   const source = currentPassageSource(slug);
@@ -31,8 +32,44 @@ export function reviewedPool(slug:string, start:CentreDeparture|null, rows:Offic
   return {departure, points};
 }
 
-export function checkedPoolForDrive(centre:{slug:string;departure:CentreDeparture|null;officialPassagePoints:OfficialPassagePoint[]},drive:ExtraDrive) {
-  const pool=reviewedPool(centre.slug,centre.departure,centre.officialPassagePoints);
+// Use the same published order for progress, generation and re-opening a saved drive.
+export const fixedRoutes = {
+  where: publishedRoutePolicy, orderBy: publishedRouteOrder, take: 4,
+  include: { points: { orderBy: { sequence: "asc" as const } } },
+};
+type CentreSources = {
+  id: string; slug: string; departure: CentreDeparture|null; officialPassagePoints: OfficialPassagePoint[];
+  routes: (Route & {points:RoutePoint[]})[];
+};
+type Pool = { departure:Start; points:Passage[]; practiceSource?:string };
+
+export function routeEPool(centre:CentreSources):Pool|null {
+  const official=reviewedPool(centre.slug,centre.departure,centre.officialPassagePoints);
+  if (official && official.points.length>=2) return official;
+  // Short catalogues can use their own published road loops. Never substitute
+  // unreviewed official coordinates or reuse a stale source-linked route.
+  const routes=centre.routes;
+  if (!routes.length || routes.length>=4 || routes.some(r=>
+    r.centreId!==centre.id || r.status!=="PUBLISHED" || !r.reviewedBy || r.foundation!=null ||
+    r.verificationStatus!=="ROAD_VALIDATED" || r.points.length<4 ||
+    r.points.some(p=>!belgianCoordinate(p)) || loopClosureIssues(r.points.map(coordinate)).length
+  )) return null;
+  const first=routes[0].points[0];
+  const departure:Start={latitude:first.latitude,longitude:first.longitude,version:routes[0].version,reviewedAt:null};
+  const practiceSource=digest([centre.id,...routes.map(coverageFingerprint)]);
+  const points:Passage[]=[];
+  for(const route of routes) for(const p of route.points.slice(1,-1)){
+    if(distance(p,departure)<80 || points.some(q=>distance(p,q)<80)) continue;
+    points.push({id:p.id,sequence:points.length+1,latitude:p.latitude,longitude:p.longitude,
+      junction:p.title,sourceFingerprint:practiceSource,verifiedAt:null});
+  }
+  return points.length>=2 ? {departure,points,practiceSource} : null;
+}
+
+export function checkedPoolForDrive(centre:CentreSources,drive:ExtraDrive) {
+  // Previously saved official drives must still match the official source.
+  const pool=drive.practiceSource ? routeEPool(centre) : reviewedPool(centre.slug,centre.departure,centre.officialPassagePoints);
+  if (drive.practiceSource && (!pool || !("practiceSource" in pool) || pool.practiceSource!==drive.practiceSource)) return false;
   return !!pool && centre.slug===drive.centreSlug && pool.departure.version===drive.departure.version
     && pool.departure.reviewedAt===drive.departure.reviewedAt && distance(pool.departure,drive.departure)<1
     && drive.passages.every(p=>pool.points.some(q=>p.id===q.id && p.sourceFingerprint===q.sourceFingerprint
