@@ -61,7 +61,7 @@ export default function RouteEPanel({slug,routeCount,paid,checking,accessError=f
     try{
       if(!review && !key.current) key.current=crypto.randomUUID();
       const body={series:data.series,ownerId:data.ownerId,parked,...(review?{focus}:{requestKey:key.current,consent:true})};
-      const response=await authFetch(url+(review?"/reflection":""),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+      const response=await authFetch(url+(review?"/reflection":nl?"?language=nl":""),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
       const result=await response.json();
       if(n!==epoch.current)return;
       if(!response.ok){

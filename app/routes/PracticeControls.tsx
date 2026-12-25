@@ -16,9 +16,13 @@ import type { routeNavigationLinks } from "../../lib/route-utils";
 import { practiceLocation } from "../../lib/practice-location";
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? "/api/v1";
-type Props = { coach?: React.ReactNode; routeLabel: string; nextRoute: RouteStep | null; centreSlug: string; paidCentreAccess: boolean; practiceReady?: boolean; routeId?: string; routeSlug: string; navigationLinks?: ReturnType<typeof routeNavigationLinks>; onPositionUpdate?: (position: GeolocationPosition) => void; onTrackingChange?: (tracking: boolean) => void; onPracticeStart?: () => void };
+type Props = {
+  onNavigation?: (id: string | null) => void;
+  prepareVoice?: () => void;
+  onFix?: (position: GeolocationPosition) => void;
+  coach?: React.ReactNode; routeLabel: string; nextRoute: RouteStep | null; centreSlug: string; paidCentreAccess: boolean; practiceReady?: boolean; routeId?: string; routeSlug: string; navigationLinks?: ReturnType<typeof routeNavigationLinks>; onPositionUpdate?: (position: GeolocationPosition) => void; onTrackingChange?: (tracking: boolean) => void; onPracticeStart?: () => void };
 
-export default function PracticeControls({ coach, routeLabel, nextRoute, centreSlug, paidCentreAccess, practiceReady = false, routeId, routeSlug, navigationLinks, onPositionUpdate, onTrackingChange, onPracticeStart }: Props) {
+export default function PracticeControls({ onNavigation, prepareVoice, onFix, coach, routeLabel, nextRoute, centreSlug, paidCentreAccess, practiceReady = false, routeId, routeSlug, navigationLinks, onPositionUpdate, onTrackingChange, onPracticeStart }: Props) {
   const router = useRouter();
   const [routeCompleted, setRouteCompleted] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -54,22 +58,24 @@ export default function PracticeControls({ coach, routeLabel, nextRoute, centreS
 
   useEffect(() => { const sync = () => { const stored = window.localStorage.getItem("routepilot.locale"); if (isLocale(stored)) setLocale(stored); }; sync(); window.addEventListener("routepilot-locale-change", sync); return () => window.removeEventListener("routepilot-locale-change", sync); }, []);
   useEffect(() => { const token = window.sessionStorage.getItem("routepilot.accessToken"); if (!token || !routeId) return; fetch(`${API}/me/favorites`, { headers: { Authorization: `Bearer ${token}` } }).then(async (response) => { if (!response.ok) return; const items = await response.json() as Array<{ routeId: string }>; setFavorite(items.some((item) => item.routeId === routeId)); }).catch(() => undefined); }, [routeId]);
-  useEffect(() => () => { watchGeneration.current++; if (watchRef.current !== null) navigator.geolocation?.clearWatch(watchRef.current); }, []);
+  useEffect(() => () => { sessionRevision.current++; watchGeneration.current++; onNavigation?.(null); if (watchRef.current !== null) navigator.geolocation?.clearWatch(watchRef.current); }, []);
 
   function requireRoute() { if (!routeId) { setMessage(routeCopy.previewNotConnected); return false; } if (!window.sessionStorage.getItem("routepilot.accessToken")) { router.push("/auth/login"); return false; } return true; }
   async function toggleFavorite() { if (!requireRoute()) return; setBusy(true); setMessage(""); const token = window.sessionStorage.getItem("routepilot.accessToken"); const response = await fetch(`${API}/me/favorites/${routeId}`, { method: favorite ? "DELETE" : "POST", headers: { Authorization: `Bearer ${token}` } }).catch(() => null); setBusy(false); if (!response?.ok) { setMessage(routeCopy.updateSavedError); return; } setFavorite(!favorite); setMessage(!favorite ? routeCopy.savedRoute : routeCopy.removedRoute); }
   function requestPractice() { if (!requireRoute() || !practiceReady) return; setConsentMode("start"); }
-  async function startPractice(enableGps: boolean) { if (!requireRoute()) return; sessionRevision.current++; if (!practiceReady) { setMessage(locale === "nl" ? "Deze route moet eerst worden gecontroleerd (23–27 minuten rijtijd)." : "This route needs a driving check first (23–27 driving minutes)."); return; } setBusy(true); setMessage(""); const token = window.sessionStorage.getItem("routepilot.accessToken"); const repeatId=new URLSearchParams(window.location.search).get("repeatSessionId"); const endpoint=repeatId?`/practice-sessions/${encodeURIComponent(repeatId)}/repeat`:"/practice-sessions"; const response = await authFetch(`${API}${endpoint}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ routeId }) }).catch(() => null); const payload = await response?.json().catch(() => null); setBusy(false); if (!response?.ok || !payload?.id) { setMessage(payload?.message ?? routeCopy.startError); return; } if(payload.routeId!==routeId){setMessage("Saved session belongs to a different route. Open its matching route page before practising.");return;} setRouteCompleted(false); onPracticeStart?.(); setSessionId(payload.id); setProgress(Math.max(0, Math.min(100, Number(payload.completionPct) || 0))); setCompletedSession(false); setReflected(false); if (enableGps) startTracking(payload.id); else setMessage(locale === "nl" ? "Oefening gestart zonder GPS. Er worden geen locatiepunten verzameld." : "Practice started without GPS. No location points are being collected."); }
+  async function startPractice(enableGps: boolean) { if (!requireRoute()) return; const revision = ++sessionRevision.current; if (!practiceReady) { setMessage(locale === "nl" ? "Deze route moet eerst worden gecontroleerd (23–27 minuten rijtijd)." : "This route needs a driving check first (23–27 driving minutes)."); return; } setBusy(true); setMessage(""); const token = window.sessionStorage.getItem("routepilot.accessToken"); const repeatId=new URLSearchParams(window.location.search).get("repeatSessionId"); const endpoint=repeatId?`/practice-sessions/${encodeURIComponent(repeatId)}/repeat`:"/practice-sessions"; const response = await authFetch(`${API}${endpoint}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ routeId }) }).catch(() => null); const payload = await response?.json().catch(() => null); if (revision !== sessionRevision.current) return; setBusy(false); if (!response?.ok || !payload?.id) { setMessage(payload?.message ?? routeCopy.startError); return; } if(payload.routeId!==routeId){setMessage("Saved session belongs to a different route. Open its matching route page before practising.");return;} setRouteCompleted(false); onPracticeStart?.(); setSessionId(payload.id); setProgress(Math.max(0, Math.min(100, Number(payload.completionPct) || 0))); setCompletedSession(false); setReflected(false); if (enableGps) startTracking(payload.id); else setMessage(locale === "nl" ? "Oefening gestart zonder GPS. Er worden geen locatiepunten verzameld." : "Practice started without GPS. No location points are being collected."); }
   async function completePractice() { if (!sessionId) return; sessionRevision.current++; stopTracking(); setBusy(true); const token = window.sessionStorage.getItem("routepilot.accessToken"); const response = await authFetch(`${API}/practice-sessions/${sessionId}`, { method: "PATCH", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ complete: true }) }).catch(() => null); setBusy(false); if (!response?.ok) { setMessage(routeCopy.finishError); return; } const completion = await response.json().catch(() => null); setProgress(completion?.completionPct ?? progress); setCompletedSession(true); setReflected(false); setRouteCompleted(confirmedRouteCompletion(completion)); setMessage(confirmedRouteCompletion(completion) ? (locale === "nl" ? `${routeLabel} voltooid. Vul na het parkeren één reflectie in.` : `${routeLabel} completed. When parked, save one reflection for this drive.`) : (locale === "nl" ? "Oefening opgeslagen; de volledige route is nog niet gevolgd." : "Practice saved; the full route has not been followed yet.")); }
   function startTracking(activeSessionId = sessionId) {
     if (!activeSessionId || !navigator.geolocation) { setMessage(routeCopy.locationUnsupported); return; }
     if (watchRef.current !== null) return;
     const token = window.sessionStorage.getItem("routepilot.accessToken"); if (!token) return;
     const generation = ++watchGeneration.current;
+    onNavigation?.(activeSessionId);
     setGpsSignal("waiting");
     setGpsPending(true); setMessage(locale === "nl" ? "Wachten op locatietoestemming en een GPS-signaal…" : "Waiting for location permission and a GPS signal…");
     const onPosition = (position: GeolocationPosition) => {
       if (generation !== watchGeneration.current) return;
+      onFix?.(position);
       const location = practiceLocation(position, []);
       if (!location.valid) { setMessage(locale === "nl" ? "Ongeldige GPS-positie. Wacht op een nieuw signaal." : "Invalid GPS position. Waiting for a new signal."); return; }
       setGpsPending(false); setTracking(true); onTrackingChange?.(location.reliable);
@@ -80,6 +86,12 @@ export default function PracticeControls({ coach, routeLabel, nextRoute, centreS
       void authFetch(`${API}/practice-sessions/${activeSessionId}/track`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ latitude: position.coords.latitude, longitude: position.coords.longitude, accuracyM: position.coords.accuracy, speedKph, recordedAt: Number.isFinite(position.timestamp) ? new Date(position.timestamp).toISOString() : undefined }) }).then(async response => {
         if (generation !== watchGeneration.current) return;
         const update = await response.json().catch(() => null);
+        if (generation !== watchGeneration.current) return;
+        if ([401,403,404].includes(response.status)) {
+          stopTracking();
+          setMessage(locale === "nl" ? "Controleer je toegang tot deze oefenrit." : "Check your access to this drive.");
+          return;
+        }
         if (response.ok && update?.feedback) setFeedback({ ...update.feedback, speedKph: update.feedback.status !== "unavailable" && position.coords.accuracy <= 35 ? speedKph ?? null : null });
         if (response.ok && Number.isFinite(update?.completionPct)) setProgress(current => Math.max(current, Math.max(0, Math.min(100, update.completionPct))));
         else if (!response.ok) setMessage(locale === "nl" ? "Je positie is zichtbaar, maar de voortgang kon niet worden opgeslagen." : "Your position is visible, but progress could not be saved.");
@@ -92,8 +104,8 @@ export default function PracticeControls({ coach, routeLabel, nextRoute, centreS
     };
     try { watchRef.current = navigator.geolocation.watchPosition(onPosition, onError, { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }); } catch { stopTracking(); setMessage(routeCopy.locationUnsupported); }
   }
-  function stopTracking() { watchGeneration.current++; if (watchRef.current !== null) navigator.geolocation?.clearWatch(watchRef.current); watchRef.current = null; setGpsPending(false); setTracking(false); onTrackingChange?.(false); setMessage(locale === "nl" ? "GPS gestopt. Er worden geen nieuwe locatiepunten verzameld." : "GPS stopped. No new location points are being collected."); }
-  function confirmGps() { const mode = consentMode; setConsentMode(null); if (mode === "start") void startPractice(true); else if (mode === "gps") startTracking(); }
+  function stopTracking() { onNavigation?.(null); watchGeneration.current++; if (watchRef.current !== null) navigator.geolocation?.clearWatch(watchRef.current); watchRef.current = null; setGpsPending(false); setTracking(false); onTrackingChange?.(false); setMessage(locale === "nl" ? "GPS gestopt. Er worden geen nieuwe locatiepunten verzameld." : "GPS stopped. No new location points are being collected."); }
+  function confirmGps() { prepareVoice?.(); const mode = consentMode; setConsentMode(null); if (mode === "start") void startPractice(true); else if (mode === "gps") startTracking(); }
   function withoutGps() { const mode = consentMode; setConsentMode(null); if (mode === "start") void startPractice(false); }
   const nl = locale === "nl";
   const step = completedSession ? 3 : sessionId ? 2 : 1;
@@ -131,9 +143,9 @@ export default function PracticeControls({ coach, routeLabel, nextRoute, centreS
       <GoogleMapsLinks mode="start" links={navigationLinks ?? null} routeLabel={routeLabel} />
       <p>{nl ? "Kom hier terug zodra je veilig bij het startpunt geparkeerd staat." : "Once parked at the start, return here to begin."}</p>
       <button className="start-practice-button" onClick={requestPractice} disabled={busy || !practiceReady}>
-        {nl ? "Start oefenrit" : "Start practice"} <span aria-hidden="true">→</span>
+        {nl ? "Start oefenrit · Live navigatie" : "Start practice · Live navigation"} <span aria-hidden="true">→</span>
       </button>
-      <small>{nl ? "Kies GPS om je voortgang te registreren en na de rit te reflecteren." : "Choose GPS to record progress and unlock your reflection."}</small>
+      <small>{nl ? "Kies GPS voor gesproken aanwijzingen zonder tussenstops en een reflectie na je rit." : "Choose GPS for voice directions without intermediate stops and a reflection after your drive."}</small>
       <div className="guide-options">
         <DrivePreparation active={false} feedback={null} paid={paidCentreAccess}>{coach}</DrivePreparation>
         <details className="guide-more" open={typeof window !== "undefined" && window.location?.hash === "#google-maps"}>
@@ -147,9 +159,14 @@ export default function PracticeControls({ coach, routeLabel, nextRoute, centreS
       </div>
     </>}
     {step === 2 && <>
+      {(tracking || gpsPending) && <><a className="guide-text" href="#route-map">{nl ? "Naar live navigatie" : "View live navigation"} ↗</a>
+        <small>{nl ? "Houd deze pagina open en je scherm aan. Volg de verkeersborden." : "Keep this page visible and your screen on. Follow road signs."}</small></>}
+      <details className="guide-more" open={!tracking && !gpsPending}>
+      <summary>{nl ? "Andere optie · Google Maps" : "Alternative · Google Maps"}</summary>
       <p>{nl ? "Open Google Maps en kies Start als die optie verschijnt." : "Open Google Maps and tap Start when available."}</p>
       <GoogleMapsLinks mode="drive" previewHelp links={navigationLinks ?? null} routeLabel={routeLabel} />
       <small>{nl ? "Google Maps kiest zelf de wegen. Browser-GPS kan pauzeren in een andere app." : "Google Maps may change the route. Browser GPS may pause in another app."}</small>
+      </details>
     </>}
     {step >= 2 && <div className="practice-progress-panel">
       <div><span>{nl ? "Routevoortgang" : "Route progress"}</span><strong>{progress}%</strong></div>
@@ -160,7 +177,7 @@ export default function PracticeControls({ coach, routeLabel, nextRoute, centreS
     {sessionId && !completedSession && <button className={`gps-button ${tracking ? "is-tracking" : ""}`} disabled={busy} onClick={() => tracking || gpsPending ? stopTracking() : setConsentMode("gps")}>{gpsPending ? (locale === "nl" ? "GPS-verzoek annuleren" : "Cancel GPS request") : tracking ? routeCopy.stopGps : routeCopy.enableGps} <span>⌖</span></button>}
     {step === 2 && <>
       <small>{nl ? "Parkeer veilig voordat je stopt." : "Park safely before ending practice."}</small>
-      <button className="start-practice-button is-active" onClick={() => void completePractice()} disabled={busy}>{locale === "nl" ? "Oefenrit stoppen" : "End practice"} <span>□</span></button>
+      <button id="practice-end" className="start-practice-button is-active" onClick={() => void completePractice()} disabled={busy}>{locale === "nl" ? "Oefenrit stoppen" : "End practice"} <span>□</span></button>
     </>}
     {step === 3 && <>
       {routeCompleted && sessionId && <RouteReflection key={sessionId} sessionId={sessionId} centreSlug={centreSlug} onSaved={()=>setReflected(true)} />}

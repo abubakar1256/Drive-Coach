@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
 import { Coordinate, geometryIssues, durationIssues, loopClosureIssues } from "./route-quality";
+import { navigationInstructions, type NavigationLanguage, type RouteNavigation } from "./navigation-instructions";
 import { publishedDrivingResult } from "./published-driving-result";
 
 type Point = { latitude: number; longitude: number; bearing?: number | null };
@@ -9,6 +10,7 @@ export type DrivingRoute = {
   snappedPoints?: Array<{ latitude: number; longitude: number; name: string; bearing?: number | null }>;
   observedFeatures?: string[];
   durationWarnings?: string[];
+  navigation?: RouteNavigation;
 };
 const invalid = (issue: string): DrivingRoute => ({ valid: false, issues: [issue], durationSec: null, distanceM: null, coordinates: [] });
 
@@ -16,7 +18,7 @@ const invalid = (issue: string): DrivingRoute => ({ valid: false, issues: [issue
 export class DrivingRouteService {
   private readonly cache = new Map<string, { expires: number; value: Promise<DrivingRoute> }>();
 
-  async evaluate(points: Point[], snapRadiusM = 50): Promise<DrivingRoute> {
+  async evaluate(points: Point[], snapRadiusM = 50, language: NavigationLanguage = "en", reserve?: () => Promise<void>): Promise<DrivingRoute> {
     if (points.length < 2 || points.length > 25) return invalid("WAYPOINT_COUNT");
     if (points.some(p => !Number.isFinite(p.latitude) || !Number.isFinite(p.longitude) || Math.abs(p.latitude) > 90 || Math.abs(p.longitude) > 180)) return invalid("INVALID_COORDINATES");
     if (loopClosureIssues(points.map(p => [p.longitude, p.latitude])).length) return invalid("OPEN_ROUTE");
@@ -24,24 +26,36 @@ export class DrivingRouteService {
     if (!token) return invalid("ROUTING_NOT_CONFIGURED");
     const coordinates = points.map(p => `${p.longitude},${p.latitude}`).join(";");
     const bearings = points.map(p => Number.isFinite(p.bearing) ? `${Math.round(p.bearing!) % 360},20` : "").join(";");
-    const cacheKey = `${snapRadiusM}:${bearings}:${coordinates}`;
+    const cacheKey = `${language}:${snapRadiusM}:${bearings}:${coordinates}`;
     const existing = this.cache.get(cacheKey);
     if (existing && existing.expires > Date.now()) return existing.value;
     if (this.cache.size >= 200) this.cache.delete(this.cache.keys().next().value!);
-    const value = this.fetchRoute(coordinates, points.length, token, snapRadiusM, bearings);
+    const value = (async () => {
+      // A private language refresh only consumes a reservation on a cache miss.
+      await reserve?.();
+      return this.fetchRoute(coordinates, points.length, token, snapRadiusM, bearings, language);
+    })();
     this.cache.set(cacheKey, { expires: Date.now() + 300_000, value });
-    const result = await value;
+    const result = await value.catch(error => {
+      this.cache.delete(cacheKey);
+      throw error;
+    });
     if (result.issues.includes("ROUTING_UNAVAILABLE") || result.issues.includes("ROUTING_NOT_CONFIGURED")) this.cache.delete(cacheKey);
     return result;
   }
 
-  private async fetchRoute(coordinates: string, count: number, token: string, snapRadiusM: number, bearings: string): Promise<DrivingRoute> {
+  private async fetchRoute(coordinates: string, count: number, token: string, snapRadiusM: number, bearings: string, language: NavigationLanguage): Promise<DrivingRoute> {
     try {
       const params = new URLSearchParams({ access_token: token, geometries: "geojson", overview: "full", steps: "true", continue_straight: "true", radiuses: Array(count).fill(String(snapRadiusM)).join(";") });
-      if (/\d/.test(bearings)) {
-        params.set("bearings", bearings);
-        // Generated geometry anchors shape a continuous drive, not stopovers.
+      if (/\d/.test(bearings)) params.set("bearings", bearings);
+      // Wide-radius searches need every snapped anchor. Final checks always
+      // use one continuous leg, including routes without bearing constraints.
+      const continuous = snapRadiusM === 50;
+      if (continuous) {
         params.set("waypoints", `0;${count - 1}`);
+        params.set("language", language === "nl" ? "nl-BE" : "en");
+        params.set("voice_instructions", "true");
+        params.set("voice_units", "metric");
       }
       const response = await fetch(`https://api.mapbox.com/directions/v5/mapbox/driving/${coordinates}?${params}`, { signal: AbortSignal.timeout(12_000) });
       if (!response.ok) return invalid("ROUTING_UNAVAILABLE");
@@ -63,7 +77,8 @@ export class DrivingRouteService {
       // Provider-reported manoeuvres, not instructor-reviewed hazards/rules.
       const manoeuvres: string[] = (route.legs ?? []).flatMap((leg: any) => (leg.steps ?? []).map((step: any) => step.maneuver?.type).filter((type: unknown) => typeof type === "string"));
       const observedFeatures = [...new Set(manoeuvres.flatMap((type: string) => /roundabout|rotary/.test(type) ? ["roundabouts"] : ["turn", "end of road"].includes(type) ? ["junctions"] : type === "merge" ? ["lanes"] : []))];
-      return { valid: !issues.length, issues, durationSec: route.duration, distanceM: route.distance, coordinates: geometry, observedFeatures, ...(snappedPoints ? { snappedPoints } : {}) };
+      const navigation = continuous ? navigationInstructions(route.legs, geometry, language) : undefined;
+      return { valid: !issues.length, issues, ...(navigation ? { navigation } : {}), durationSec: route.duration, distanceM: route.distance, coordinates: geometry, observedFeatures, ...(snappedPoints ? { snappedPoints } : {}) };
     } catch { return invalid("ROUTING_UNAVAILABLE"); }
   }
 

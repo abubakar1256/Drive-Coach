@@ -10,6 +10,11 @@ import { PointReflectionDto } from "./point-reflections";
 export class LearningController {
   constructor(private readonly learning: LearningService) {}
 
+  @Get("practice-sessions/:id/navigation") @Header("Cache-Control", "private, no-store")
+  navigation(@Req() req:AuthenticatedRequest, @Param("id") id:string, @Query("language") language?:string) {
+    return this.learning.navigation(req.user.sub, id, language === "nl" ? "nl" : "en");
+  }
+
   @Get("practice-sessions/:id/points") @Header("Cache-Control","private, no-store")
   points(@Req() req:AuthenticatedRequest,@Param("id") id:string) {
     return this.learning.reviewPoints(req.user.sub,id);
