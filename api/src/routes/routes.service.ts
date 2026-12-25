@@ -67,7 +67,9 @@ export class RoutesService {
     const access = await this.routeAccess.requireAccess(userId, route.id);
     const driving = publishedDrivingResult(await this.driving.evaluate(route.points), route);
     if (access.expiresAt && access.expiresAt <= new Date()) throw new ForbiddenException("Route access has expired");
-    return { ...route, foundation: publicFoundation(route.foundation), points: access.premium ? route.points : route.points.map(p => ({ ...p, imageUrl: null, videoUrl: null })), durationMin: driving.durationSec === null ? null : Math.ceil(driving.durationSec / 60), driving, access: { premium: access.premium, preview: false, expiresAt: access.expiresAt } };
+    // Keep voice cues private to an active session, without mutating the cached result.
+    const { navigation: _navigation, ...map } = driving;
+    return { ...route, foundation: publicFoundation(route.foundation), points: access.premium ? route.points : route.points.map(p => ({ ...p, imageUrl: null, videoUrl: null })), durationMin: driving.durationSec === null ? null : Math.ceil(driving.durationSec / 60), driving: map, access: { premium: access.premium, preview: false, expiresAt: access.expiresAt } };
   }
 
   async accessiblePoints(userId: string, slug: string) {

@@ -15,9 +15,11 @@ type Props = {
   livePosition: Coordinate | null;
   liveTrack: Coordinate[];
   tracking: boolean;
+  navigating?: boolean;
+  bearing?: number;
 };
 
-export default function MapboxRouteMap({ centre, selectedIndex = 0, onSelect, livePosition, liveTrack, tracking }: Props) {
+export default function MapboxRouteMap({ centre, selectedIndex = 0, onSelect, livePosition, liveTrack, tracking, navigating = false, bearing }: Props) {
   const locale = useCurrentLocale();
   const nl = locale === "nl";
   const containerRef = useRef<HTMLDivElement>(null);
@@ -113,8 +115,28 @@ export default function MapboxRouteMap({ centre, selectedIndex = 0, onSelect, li
   }, [liveTrack, mapReady]);
 
   useEffect(() => {
+    const container = containerRef.current;
+    if (!container || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => mapRef.current?.resize());
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (navigating) setFollowPosition(true);
     const map = mapRef.current;
-    if (!map || !mapReady || !livePosition) return;
+    if (!map || !mapReady) return;
+    if (!navigating && !tracking) showFullRoute();
+  }, [navigating, tracking, mapReady]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    if (!livePosition) {
+      liveMarkerRef.current?.remove();
+      liveMarkerRef.current = null;
+      return;
+    }
     if (!liveMarkerRef.current) {
       const markerElement = document.createElement("div");
       markerElement.className = "mapbox-live-marker";
@@ -124,15 +146,15 @@ export default function MapboxRouteMap({ centre, selectedIndex = 0, onSelect, li
       liveMarkerRef.current.setLngLat(livePosition);
     }
     liveMarkerRef.current.getElement().classList.toggle("is-tracking", tracking);
-    if (tracking && followPosition && nearRoute) map.easeTo({ center: livePosition, duration: 650, essential: true });
-  }, [livePosition, tracking, nl, mapReady, followPosition, nearRoute]);
+    if (tracking && followPosition && nearRoute) map.easeTo({ center: livePosition, zoom: 16.6, pitch: 32, bearing: navigating ? bearing ?? 0 : 0, offset: [0,55], duration: 650, essential: true });
+  }, [livePosition, tracking, nl, mapReady, followPosition, nearRoute, navigating, bearing]);
 
   function showFullRoute() {
     setFollowPosition(false);
     const coordinates = centre.roadGeometry?.length ? centre.roadGeometry : centre.routeCoordinates;
     if (!mapRef.current || !mapReady || !coordinates.length) return;
     const bounds = coordinates.reduce((bounds, point) => bounds.extend(point), new mapboxgl.LngLatBounds(coordinates[0], coordinates[0]));
-    mapRef.current.fitBounds(bounds, { padding: 70, duration: 450 });
+    mapRef.current.fitBounds(bounds, { padding: 70, duration: 450, bearing: 0, pitch: 0 });
   }
 
   const direction = nl ? loop.direction?.replace("E", "O") : loop.direction;

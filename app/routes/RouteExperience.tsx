@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { getFullRouteBySlug, routeToCentre, type ApiRoute } from "../../lib/api";
 import type { Centre } from "../../lib/data";
+import { useLiveNavigation } from "./LiveNavigation";
 import MapboxRouteMap from "./MapboxRouteMap";
 import PracticeControls from "./PracticeControls";
 import RouteCoach from "./RouteCoach";
@@ -26,6 +27,7 @@ export default function RouteExperience({ centre, routeId, routeSlug, initialDri
   const nl = locale === "nl";
   const routeLabel = localizeText(rawRouteLabel, locale);
   const [activeCentre, setActiveCentre] = useState(centre);
+  const guidance = useLiveNavigation(activeCentre.roadGeometry);
   const [accessMode, setAccessMode] = useState<"preview" | "full">("preview");
   const [livePosition, setLivePosition] = useState<[number, number] | null>(null);
   const [liveTrack, setLiveTrack] = useState<[number, number][]>([]);
@@ -82,6 +84,7 @@ export default function RouteExperience({ centre, routeId, routeSlug, initialDri
     setLiveTrack((current) => current.length > 0 && current[current.length - 1][0] === coordinate[0] && current[current.length - 1][1] === coordinate[1] ? current : [...current, coordinate]);
   }
   function resetPracticeTrack() {
+    guidance.changeSession(null);
     setLivePosition(null);
     setLiveTrack([]);
     setTracking(false);
@@ -137,14 +140,15 @@ export default function RouteExperience({ centre, routeId, routeSlug, initialDri
           : (nl ? "Deze route heeft een nieuwe wegcontrole nodig voordat je kunt starten." : "This route needs a fresh road check before practice can start.")}</p>
         <button type="button" onClick={() => setCheckAttempt(attempt => attempt + 1)}>{nl ? "Route opnieuw controleren" : "Retry route check"}</button>
       </div>}
-        {navigationLinks && <PracticeControls key={`${routeSlug}-${accessMode}-${hasVoiceAccess}`} routeLabel={routeLabel} nextRoute={nextRoute} centreSlug={centre.slug} paidCentreAccess={hasVoiceAccess} routeId={routeId} routeSlug={routeSlug} navigationLinks={navigationLinks} practiceReady={accessMode === "full" && Boolean(driving?.valid)} onPositionUpdate={handlePositionUpdate} onTrackingChange={setTracking} onPracticeStart={resetPracticeTrack} coach={<RouteCoach key={`${routeSlug}-${accessMode}-${hasVoiceAccess}`} routeId={routeId} />} />}
+        {navigationLinks && <PracticeControls key={`${routeSlug}-${accessMode}-${hasVoiceAccess}`} onNavigation={guidance.changeSession} onFix={guidance.setFix} prepareVoice={guidance.prepareVoice} routeLabel={routeLabel} nextRoute={nextRoute} centreSlug={centre.slug} paidCentreAccess={hasVoiceAccess} routeId={routeId} routeSlug={routeSlug} navigationLinks={navigationLinks} practiceReady={accessMode === "full" && Boolean(driving?.valid)} onPositionUpdate={handlePositionUpdate} onTrackingChange={setTracking} onPracticeStart={resetPracticeTrack} coach={<RouteCoach key={`${routeSlug}-${accessMode}-${hasVoiceAccess}`} routeId={routeId} />} />}
       </aside>
       <div className="route-detail-map" id="route-map">
+        {guidance.panel}
         <div className="route-map-topbar">
           <strong>{nl ? "Routekaart" : "Route map"}</strong>
           {navigationLinks && <a href="#practice-controls">{nl ? "Naar de stappen" : "Go to steps"} ↑</a>}
         </div>
-        {hasMapboxToken ? <MapboxRouteMap key={routeSlug} centre={activeCentre} livePosition={livePosition} liveTrack={liveTrack} tracking={tracking} /> : <div className="route-map route-map-tall"><p role="status">{nl ? "Kaart niet beschikbaar. " : "Map unavailable."}</p></div>}
+        {hasMapboxToken ? <MapboxRouteMap key={routeSlug} centre={activeCentre} livePosition={livePosition} liveTrack={liveTrack} tracking={tracking} navigating={guidance.active} bearing={guidance.bearing} /> : <div className="route-map route-map-tall"><p role="status">{nl ? "Kaart niet beschikbaar. " : "Map unavailable."}</p></div>}
       </div>
     </div>}
     <p className="guide-note">{sourceLabel ? localizeText(sourceLabel, locale).replace(/([^.!?])$/, "$1.") : (nl ? "Dit is een oefenroute." : "This is a practice route.")} {nl ? "Volg altijd de actuele verkeersborden." : "Always follow current road signs."}</p>

@@ -107,7 +107,7 @@ export class RouteEService {
     return this.status(userId,slug);
   }
 
-  async generate(userId:string,slug:string,body:RouteEGenerationDto) {
+  async generate(userId:string,slug:string,body:RouteEGenerationDto,language:"en"|"nl"="en") {
     const dto=validate(RouteEGenerationDto,userId,body);
     const {centre,pool,steps,history,status}=await this.context(userId,slug);
     if(!status.reviewed || status.series!==dto.series) throw new ConflictException("Finish the fixed routes at this centre and save one self-reflection per route first.");
@@ -135,7 +135,7 @@ export class RouteEService {
       let best:ExtraDrive|undefined,calls=0;
       for(const option of choices.slice(0,8)) {
         const {anchors,passages}=option;
-        const result=await this.driving.evaluate(anchors);
+        const result=await this.driving.evaluate(anchors,50,language);
         calls++;
         if(result.issues.some(i=>i==="ROUTING_UNAVAILABLE" || i==="ROUTING_NOT_CONFIGURED")) break;
         const checked=checkedPrivateSnapshot(result,anchors,coordinate(pool.departure));

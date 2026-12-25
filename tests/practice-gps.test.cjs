@@ -11,7 +11,7 @@ const text=tree=>Array.isArray(tree)?tree.map(text).join(''):tree&&typeof tree==
 const locationFile=path.resolve(__dirname,'../lib/practice-location.ts'),locationModule=new Module(locationFile,module);
 locationModule._compile(ts.transpileModule(fs.readFileSync(locationFile,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,locationFile);
 function harness(options={}){
- const states=[],refs=[],calls=[],watches=[],cleared=[],tracking=[],positions=[];let cursor=0,refCursor=0,effects=[];
+ const states=[],refs=[],calls=[],watches=[],cleared=[],tracking=[],positions=[],navigation=[];let cursor=0,refCursor=0,effects=[];
  const Dialog=()=>null;
  const oldWindow=global.window,oldNavigator=Object.getOwnPropertyDescriptor(global,'navigator'),oldFetch=global.fetch;
  global.window={location:{search:''},sessionStorage:{getItem:()=> options.signedOut?null:'fixture-token'},localStorage:{getItem:()=> 'en'},addEventListener(){},removeEventListener(){}};
@@ -34,9 +34,9 @@ function harness(options={}){
  loaded.require=id=>mocks[id]??require(id);
  loaded._compile(ts.transpileModule(fs.readFileSync(filename,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText,filename);
  let tree;
- function render(){cursor=0;refCursor=0;effects=[];tree=loaded.exports.default({routeLabel:'Route A',nextRoute:null,centreSlug:'alken',paidCentreAccess:false,practiceReady:options.practiceReady!==false,routeId:'route-a',routeSlug:'alken-a',onPositionUpdate:p=>positions.push(p),onTrackingChange:v=>tracking.push(v)});return tree;}
+ function render(){cursor=0;refCursor=0;effects=[];tree=loaded.exports.default({routeLabel:'Route A',nextRoute:null,centreSlug:'alken',paidCentreAccess:false,practiceReady:options.practiceReady!==false,routeId:'route-a',routeSlug:'alken-a',onNavigation:id=>navigation.push(id),onPositionUpdate:p=>positions.push(p),onTrackingChange:v=>tracking.push(v)});return tree;}
  render();
- return {calls,watches,cleared,tracking,positions,render,runEffects:()=>effects.forEach(fn=>fn()),dialog:()=>nodes(tree).find(n=>n.type===Dialog).props,button:label=>nodes(tree).find(n=>n.type==='button'&&text(n).includes(label)),text:()=>text(tree),progress:()=>nodes(tree).find(n=>n.type==='progress')?.props.value??0,restore:()=>{global.window=oldWindow;global.fetch=oldFetch;if(oldNavigator)Object.defineProperty(global,'navigator',oldNavigator);else delete global.navigator;}};
+ return {navigation,calls,watches,cleared,tracking,positions,render,runEffects:()=>effects.forEach(fn=>fn()),dialog:()=>nodes(tree).find(n=>n.type===Dialog).props,button:label=>nodes(tree).find(n=>n.type==='button'&&text(n).includes(label)),text:()=>text(tree),progress:()=>nodes(tree).find(n=>n.type==='progress')?.props.value??0,restore:()=>{global.window=oldWindow;global.fetch=oldFetch;if(oldNavigator)Object.defineProperty(global,'navigator',oldNavigator);else delete global.navigator;}};
 }
 test('Start opens consent first; cancel performs no session or location request',()=>{
  const h=harness();try{h.button('Start practice').props.onClick();h.render();assert.equal(h.dialog().open,true);assert.equal(h.calls.length,0);assert.equal(h.watches.length,0);h.dialog().onClose();h.render();assert.equal(h.dialog().open,false);assert.equal(h.calls.length,0);}finally{h.restore();}
@@ -48,6 +48,7 @@ test('retry after denied GPS asks for consent again and resumes the same session
   h.button('Start practice').props.onClick();h.render();h.dialog().onEnable();await flush();h.render();
   h.watches[0].error({code:1});h.render();
   assert.match(h.text(),/Location permission denied/);
+  assert.equal(h.navigation.at(-1),null);
   h.button('Enable optional GPS tracking').props.onClick();h.render();
   assert.equal(h.dialog().open,true);
   assert.equal(h.watches.length,1);
@@ -56,6 +57,7 @@ test('retry after denied GPS asks for consent again and resumes the same session
   h.watches[1].ok({timestamp:Date.now(),coords:{latitude:50,longitude:5,accuracy:8,speed:0}});
   await flush();h.render();
   assert.match(h.text(),/GPS · Live/);
+  assert.equal(h.navigation.at(-1),"test-session");
   assert.equal(h.progress(),23);
   assert.equal(h.calls.at(-1).url,'/api/v1/practice-sessions/test-session/track');
  }finally{h.restore();}

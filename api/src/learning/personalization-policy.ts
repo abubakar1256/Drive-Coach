@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { preparationFocus, type PreparationLevel } from "./preparation-policy";
 import { geometryIssues, durationIssues, type Coordinate } from "../routes/route-quality";
+import type { RouteNavigation } from "../routes/navigation-instructions";
 import { metres, snapshotDistance } from "./practice-progress";
 import { mappedCoverageDetails } from "./mapped-preparation-coverage";
 
@@ -24,8 +25,8 @@ export function rankPreparation(routes: any[], focus: ReturnType<typeof preparat
   }).sort((a, b) => b.score - a.score || a.route.id.localeCompare(b.route.id));
 }
 
-export type PrivateSnapshot = { version: 1; geometry: Coordinate[]; points: Coordinate[]; distanceM: number; durationSec: number; provider: "MAPBOX_DRIVING"; measuredAt: string; observedFeatures: string[]; source: "PRIVATE_HOMETOWN_PRACTICE" };
-export function checkedPrivateSnapshot(driving: any, points: Array<{ longitude: number; latitude: number }>, anchor: Coordinate): PrivateSnapshot | null {
+export type PrivateSnapshot = { navigation?: RouteNavigation; bearings?: (number|null)[]; version: 1; geometry: Coordinate[]; points: Coordinate[]; distanceM: number; durationSec: number; provider: "MAPBOX_DRIVING"; measuredAt: string; observedFeatures: string[]; source: "PRIVATE_HOMETOWN_PRACTICE" };
+export function checkedPrivateSnapshot(driving: any, points: Array<{ longitude: number; latitude: number; bearing?: number | null }>, anchor: Coordinate): PrivateSnapshot | null {
   if (!driving?.valid || durationIssues(driving.durationSec).length || !Number.isFinite(driving.distanceM) || driving.distanceM <= 0 || !Array.isArray(driving.coordinates) || driving.coordinates.length < 4 || driving.coordinates.length > 12000 || points.length < 4 || points.length > 25) return null;
   const geometry = driving.coordinates as Coordinate[];
   if (geometry.some(p => !Array.isArray(p) || p.length !== 2 || p.some(n => !Number.isFinite(n)) || Math.abs(p[0]) > 180 || Math.abs(p[1]) > 90) || geometryIssues(geometry).length) return null;
@@ -41,5 +42,7 @@ export function checkedPrivateSnapshot(driving: any, points: Array<{ longitude: 
   }
   const measured = snapshotDistance(geometry);
   if (measured <= 0 || Math.abs(measured - driving.distanceM) > Math.max(200, driving.distanceM * 0.15)) return null;
-  return { version: 1, geometry, points: coords, distanceM: measured, durationSec: driving.durationSec, provider: "MAPBOX_DRIVING", measuredAt: new Date().toISOString(), observedFeatures: (driving.observedFeatures ?? []).filter((c: unknown) => ["roundabouts", "junctions", "lanes"].includes(c as string)), source: "PRIVATE_HOMETOWN_PRACTICE" };
+  return { version: 1, geometry, points: coords,
+    ...(driving.navigation ? {navigation: driving.navigation} : {}),
+    ...(points.some(p => Number.isFinite(p.bearing)) ? {bearings: points.map(p => p.bearing ?? null)} : {}), distanceM: measured, durationSec: driving.durationSec, provider: "MAPBOX_DRIVING", measuredAt: new Date().toISOString(), observedFeatures: (driving.observedFeatures ?? []).filter((c: unknown) => ["roundabouts", "junctions", "lanes"].includes(c as string)), source: "PRIVATE_HOMETOWN_PRACTICE" };
 }

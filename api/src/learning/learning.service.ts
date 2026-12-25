@@ -6,6 +6,7 @@ import { CreateTrackPointDto } from "./dto/track.dto";
 import { DrivingRouteService } from "../routes/driving-route.service";
 import { publishedDrivingResult } from "../routes/published-driving-result";
 import { RouteAccessService } from "../routes/route-access.service";
+import { sameRoad, type NavigationLanguage } from "../routes/navigation-instructions";
 import { snapshotDistance, trackProgress, type PracticeSnapshot } from "./practice-progress";
 import type { Prisma } from "@prisma/client";
 import { BillingService } from "../billing/billing.service";
@@ -191,6 +192,20 @@ export class LearningService {
     const ranked = [...grouped.values()].map((candidate) => { const text = candidate.points.map((point: Row) => `${point.category} ${point.warning ?? ""} ${point.description ?? ""}`.toLowerCase()).join(" "); const score = focus.keywords.reduce((total, keyword) => total + (text.includes(keyword) ? 1 : 0), 0); return { candidate, score }; }).sort((a, b) => b.score - a.score || a.candidate.name.localeCompare(b.candidate.name));
     const recommendation = ranked[0]?.candidate;
     return { mode: "safe-adaptive-route-recommendation", focus: { skill: focus.skill, message: focus.message }, route: recommendation ? { id: recommendation.id, slug: recommendation.slug, name: recommendation.name, centreName: recommendation.centreName, durationMin: recommendation.durationMin, pointCount: recommendation.points.length } : null, reason: recommendation ? `Based on your latest reflection, ${recommendation.name} is the next approved route to practise ${focus.skill.toLowerCase()}.` : `No alternative approved route is published for ${selected[0].centreName} yet. Ask an admin to publish another official route.`, safety: "Recommendations only select from published official routes. The system never invents or changes an official driving-test route." };
+  }
+
+  async navigation(userId: string, id: string, language: NavigationLanguage) {
+    const session = await this.prisma.practiceSession.findFirst({ where: { id, userId, completedAt: null } });
+    if (!session?.routeSnapshot) throw new NotFoundException("Active practice session required");
+    const access = await this.routeAccess.requireAccess(userId, session.routeId);
+    const points = await this.prisma.routePoint.findMany({ where: { routeId: session.routeId }, orderBy: { sequence: "asc" } });
+    const snapshot = session.routeSnapshot as unknown as PracticeSnapshot;
+    const driving = publishedDrivingResult(await this.driving.evaluate(points, 50, language), access.route);
+    if (access.expiresAt && access.expiresAt <= new Date()) throw new ForbiddenException("Route access expired");
+    if (!driving.valid || !driving.navigation || !sameRoad(snapshot.geometry, driving.coordinates)) {
+      throw new ConflictException("No matching directions for this saved drive");
+    }
+    return { navigation: driving.navigation, geometry: snapshot.geometry, progressM: session.progressM };
   }
 
   async startSession(userId: string, dto: CreatePracticeSessionDto) {
