@@ -91,3 +91,28 @@
   .navigation-frame .guidance-expand span { display:none }
   .navigation-stats strong { font-size:16px }
 }
+
+.navigation-instructor-setting {
+  display:flex; align-items:center; gap:12px; padding:12px 14px; margin:12px 0;
+  cursor:pointer; border:1px solid #caddd3; border-radius:15px; background:#f6faf7;
+}
+.navigation-instructor-setting:has(input:checked) { border-color:#218163; background:#e9f7ef }
+.navigation-instructor-setting input[type=checkbox] {
+  width:20px; height:20px; margin:0; flex-shrink:0; accent-color:#13755c;
+}
+.navigation-instructor-setting strong, .navigation-instructor-setting small {
+  display:block; text-align:left; line-height:1.4; color:#153e33;
+}
+.navigation-instructor-setting strong { font-size:15px }
+.navigation-instructor-setting small { font-size:13px; margin-top:3px; color:#456658 }
+.navigation-frame .instructor-toggle[aria-pressed=true] { background:#c9f4da; color:#0d4534 }
+.navigation-frame .instructor-toggle:disabled { opacity:.65; cursor:default }
+.navigation-frame .live-guidance-top button:focus-visible { outline:3px solid #ffd08a; outline-offset:2px }
+@media(max-width:520px), (max-height:540px) and (orientation:landscape) {
+  .navigation-frame .live-guidance-top:has(.instructor-toggle) { flex-wrap:wrap; gap:6px }
+  .navigation-frame .live-guidance-top:has(.instructor-toggle) button { font-size:13px; padding:7px 10px }
+  .navigation-frame .live-guidance-top:has(.instructor-toggle) > span { flex:1; font-size:12px; line-height:1.15 }
+}
+@media(max-width:365px), (max-height:540px) and (orientation:landscape) {
+  .navigation-frame .live-guidance-top:has(.instructor-toggle) > span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+}

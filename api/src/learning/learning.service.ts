@@ -13,6 +13,8 @@ import type { Prisma } from "@prisma/client";
 import { BillingService } from "../billing/billing.service";
 import { buildDriveReport, gpsObservation, reviewItems } from "./drive-report";
 import { PersonalizedPracticeService } from "./personalized-practice.service";
+import { instructorPlan } from "./voice-instructor";
+import { preparationFocus } from "./preparation-policy";
 import { coverageFingerprint } from "./personalization-policy";
 import { appendPoint, pointAnswers, type PointReflectionDto } from "./point-reflections";
 import { durationIssues, geometryIssues } from "../routes/route-quality";
@@ -199,14 +201,28 @@ export class LearningService {
     const session = await this.prisma.practiceSession.findFirst({ where: { id, userId, completedAt: null } });
     if (!session?.routeSnapshot) throw new NotFoundException("Active practice session required");
     const access = await this.routeAccess.requireAccess(userId, session.routeId);
-    const points = await this.prisma.routePoint.findMany({ where: { routeId: session.routeId }, orderBy: { sequence: "asc" } });
-    const snapshot = session.routeSnapshot as unknown as PracticeSnapshot;
+    const points = await this.prisma.routePoint.findMany({
+      where: { routeId: session.routeId }, orderBy: { sequence: "asc" },
+      include: { features: { where: { verified:true }, select: { featureCode:true, verified:true } } }
+    });
+    const snapshot = session.routeSnapshot as unknown as PracticeSnapshot & {routeFingerprint?:string};
     const driving = publishedDrivingResult(await this.driving.evaluate(points, 50, language), access.route);
     if (access.expiresAt && access.expiresAt <= new Date()) throw new ForbiddenException("Route access expired");
     if (!driving.valid || !driving.navigation || !sameRoad(snapshot.geometry, driving.coordinates)) {
       throw new ConflictException("No matching directions for this saved drive");
     }
-    return { navigation: driving.navigation, geometry: snapshot.geometry, progressM: session.progressM, durationSec: driving.durationSec };
+    const plan = { navigation: driving.navigation, geometry: snapshot.geometry, progressM: session.progressM, durationSec: driving.durationSec };
+    if (!access.premium) return plan;
+    const recent = await this.prisma.selfReflection.findFirst({
+      where:{userId, session:{completedAt:{not:null},route:{centreId:access.route.centreId}}},
+      orderBy:[{updatedAt:"desc"},{id:"desc"}],
+      select:{difficultyCategories:true,instructorFeedback:true,instructorCategories:true,flaggedSpeeding:true,missedRightOfWay:true,
+        speedCompliance:true,rightOfWayConfidence:true,roundaboutConfidence:true,laneChangeConfidence:true}
+    });
+    const focus = preparationFocus("BEGINNER",recent).items.map(item=>item.code);
+    const current = snapshot.routeFingerprint === coverageFingerprint({...access.route,points});
+    const reviewed = access.route.verificationStatus==="VERIFIED" && !!access.route.verifiedAt && !!access.route.reviewedBy;
+    return {...plan, instructor: instructorPlan(driving.navigation,snapshot.geometry,focus,current?points:[],reviewed)};
   }
 
   async rejoin(userId: string, id: string, fix: RejoinDto, language: NavigationLanguage) {

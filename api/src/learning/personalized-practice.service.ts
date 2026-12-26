@@ -11,6 +11,7 @@ import { HometownGenerationDto, HometownReflectionDto, PrivateSessionDto } from 
 import { type PreparationLevel } from "./preparation-policy";
 import { sameRoad, type NavigationLanguage } from "../routes/navigation-instructions";
 import { createHash } from "node:crypto";
+import { instructorPlan } from "./voice-instructor";
 import { rejoinDrive, type RejoinDto } from "./rejoin";
 import { trackProgress } from "./practice-progress";
 import { CreateTrackPointDto } from "./dto/track.dto";
@@ -228,7 +229,8 @@ export class PersonalizedPracticeService {
       }
       navigation = result.navigation;
     }
-    return { navigation, geometry: snap.geometry, progressM: session.progressM, durationSec: snap.durationSec };
+    return { navigation, geometry: snap.geometry, progressM: session.progressM, durationSec: snap.durationSec,
+      instructor:instructorPlan(navigation,snap.geometry,route.focusCodes) };
   }
 
   async rejoin(userId: string, id: string, fix: RejoinDto, language: NavigationLanguage) {

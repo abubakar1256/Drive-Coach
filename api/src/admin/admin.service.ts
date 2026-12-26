@@ -248,10 +248,16 @@ export class AdminService {
   }
 
   async updatePoint(id: string, dto: UpdateRoutePointDto) {
-    const point = await this.prisma.routePoint.findUnique({ where: { id }, select: { id: true, routeId: true } });
+    const point = await this.prisma.routePoint.findUnique({ where: { id }, select: { id: true, routeId: true, latitude:true, longitude:true, category:true } });
     if (!point) throw new NotFoundException("Route point not found");
     return this.prisma.$transaction(async tx => {
       await tx.route.update({ where: { id: point.routeId }, data: { status: "DRAFT", verificationStatus: "PENDING_REVIEW", reviewedBy: null, verifiedAt: null, version: { increment: 1 } } });
+      // A moved or reclassified point cannot inherit the old location's instructor cues.
+      if ((dto.latitude !== undefined && point.latitude !== dto.latitude) ||
+          (dto.longitude !== undefined && point.longitude !== dto.longitude) ||
+          (dto.category !== undefined && point.category !== dto.category)) {
+        await tx.routePointFeature.updateMany({where:{routePointId:id,verified:true},data:{verified:false}});
+      }
       return tx.routePoint.update({ where: { id }, data: { ...dto, ...((dto.latitude !== undefined || dto.longitude !== undefined) ? { bearing: null } : {}) } });
     });
   }
