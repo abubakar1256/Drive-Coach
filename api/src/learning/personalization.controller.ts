@@ -3,6 +3,7 @@ import { JwtAuthGuard, type AuthenticatedRequest } from "../auth/auth.guard";
 import { PersonalizedPracticeService } from "./personalized-practice.service";
 import { HometownGenerationDto, HometownReflectionDto, PrivateSessionDto, RouteEGenerationDto, SeriesReflectionDto } from "./dto/personalization.dto";
 import { RouteEService } from "./route-e.service";
+import { RejoinDto } from "./rejoin";
 import { CreateTrackPointDto } from "./dto/track.dto";
 import { searchHometowns } from "./belgian-places";
 
@@ -30,6 +31,10 @@ export class PersonalizationController {
   remove(@Req() r:AuthenticatedRequest,@Param("id") id:string,@Body() d:PrivateSessionDto) { return this.practice.remove(r.user.sub,id,d); }
   @Post("hometown-routes/:id/sessions") @Header("Cache-Control","private, no-store")
   start(@Req() r:AuthenticatedRequest,@Param("id") id:string,@Body() d:PrivateSessionDto) { return this.practice.start(r.user.sub,id,d); }
+  @Post("hometown-sessions/:id/rejoin") @Header("Cache-Control","private, no-store")
+  rejoin(@Req() req:AuthenticatedRequest,@Param("id") id:string,@Body() fix:RejoinDto,@Query("language") lang?:string) {
+    return this.practice.rejoin(req.user.sub,id,fix,lang==="nl"?"nl":"en");
+  }
   @Post("hometown-sessions/:id/navigation") @Header("Cache-Control","private, no-store")
   navigation(@Req() r:AuthenticatedRequest,@Param("id") id:string,@Query("language") lang?:string) {
     return this.practice.navigation(r.user.sub,id,lang==="nl"?"nl":"en");

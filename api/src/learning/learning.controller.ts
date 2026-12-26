@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Header, Param, Patch, Post, Query, Req, 
 import { AuthenticatedRequest, JwtAuthGuard } from "../auth/auth.guard";
 import { CreatePracticeSessionDto, CreateReflectionDto, UpdatePracticeSessionDto, SaveDriveReviewDto } from "./dto/learning.dto";
 import { CreateTrackPointDto } from "./dto/track.dto";
+import { RejoinDto } from "./rejoin";
 import { LearningService } from "./learning.service";
 import { PointReflectionDto } from "./point-reflections";
 
@@ -9,6 +10,11 @@ import { PointReflectionDto } from "./point-reflections";
 @UseGuards(JwtAuthGuard)
 export class LearningController {
   constructor(private readonly learning: LearningService) {}
+
+  @Post("practice-sessions/:id/rejoin") @Header("Cache-Control","private, no-store")
+  rejoin(@Req() req:AuthenticatedRequest,@Param("id") id:string,@Body() fix:RejoinDto,@Query("language") lang?:string) {
+    return this.learning.rejoin(req.user.sub,id,fix,lang==="nl"?"nl":"en");
+  }
 
   @Get("practice-sessions/:id/navigation") @Header("Cache-Control", "private, no-store")
   navigation(@Req() req:AuthenticatedRequest, @Param("id") id:string, @Query("language") language?:string) {

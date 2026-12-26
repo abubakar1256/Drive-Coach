@@ -4,7 +4,7 @@ import type { Coordinate } from "./route-quality";
 export type NavigationLanguage = "en" | "nl";
 export type RouteNavigation = {
   language: NavigationLanguage;
-  steps: Array<{ instruction: string; type: string; modifier: string; alongM: number;
+  steps: Array<{ instruction: string; type: string; modifier: string; alongM: number; durationSec?: number;
     cues: Array<{ atM: number; text: string }> }>;
 };
 
@@ -15,7 +15,7 @@ function plainText(value: unknown): value is string {
 // Bind each maneuver to the checked road line. A loop's final coordinate may
 // also be its first, so simple nearest-point lookup would announce arrival at 0.
 export function navigationInstructions(legs: unknown, geometry: Coordinate[], language: NavigationLanguage): RouteNavigation | undefined {
-  if (!Array.isArray(legs) || legs.length !== 1 || geometry.length < 3) return;
+  if (!Array.isArray(legs) || legs.length !== 1 || geometry.length < 2) return;
   const raw = legs[0]?.steps;
   if (!Array.isArray(raw) || raw.length < 2 || raw.length > 1000) return;
   const distances = [0];
@@ -38,6 +38,7 @@ export function navigationInstructions(legs: unknown, geometry: Coordinate[], la
     if (!Number.isFinite(distance) || distance > 12) return;
     cursor = nearest;
     steps.push({ instruction: m.instruction.trim(), type: m.type, modifier: plainText(m.modifier) ? m.modifier : "",
+      ...(Number.isFinite(raw[i].duration) && raw[i].duration >= 0 ? {durationSec: raw[i].duration} : {}),
       alongM: distances[cursor], cues: [] });
   }
   // Mapbox places spoken cues on the preceding step, measured backwards

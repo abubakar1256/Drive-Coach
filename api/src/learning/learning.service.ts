@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { randomUUID } from "node:crypto";
 import { PrismaService } from "../prisma.service";
 import { CreatePracticeSessionDto, CreateReflectionDto, UpdatePracticeSessionDto, SaveDriveReviewDto } from "./dto/learning.dto";
+import { rejoinDrive, type RejoinDto } from "./rejoin";
 import { CreateTrackPointDto } from "./dto/track.dto";
 import { DrivingRouteService } from "../routes/driving-route.service";
 import { publishedDrivingResult } from "../routes/published-driving-result";
@@ -205,7 +206,15 @@ export class LearningService {
     if (!driving.valid || !driving.navigation || !sameRoad(snapshot.geometry, driving.coordinates)) {
       throw new ConflictException("No matching directions for this saved drive");
     }
-    return { navigation: driving.navigation, geometry: snapshot.geometry, progressM: session.progressM };
+    return { navigation: driving.navigation, geometry: snapshot.geometry, progressM: session.progressM, durationSec: driving.durationSec };
+  }
+
+  async rejoin(userId: string, id: string, fix: RejoinDto, language: NavigationLanguage) {
+    const session = await this.prisma.practiceSession.findFirst({where:{id,userId,completedAt:null}});
+    if (!session?.routeSnapshot || !this.personalized) throw new NotFoundException("Active practice required");
+    await this.routeAccess.requireAccess(userId,session.routeId);
+    return rejoinDrive(session.routeSnapshot as unknown as PracticeSnapshot,session.progressM,session.visitedPoints,
+      fix,language,()=>this.personalized!.reserveRejoin(userId));
   }
 
   async startSession(userId: string, dto: CreatePracticeSessionDto) {

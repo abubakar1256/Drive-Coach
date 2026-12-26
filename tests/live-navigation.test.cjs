@@ -65,14 +65,16 @@ test("continuous guidance: Mapbox single leg, language isolation and external st
 });
 
 test("continuous guidance: GPS simulation follows turns through to one final arrival with no repeat prompts",()=>{
-  const tracker = createNavigator(plan);
+  const tracker = createNavigator({...plan,durationSec:1500});
   let time=100000;
   function at(coordinate,accuracy=6){
     time+=1000;
     return tracker.update({coordinate,accuracy,timestamp:time,heading:null},time);
   }
   assert.equal(at(geometry[2]).state,"start");
-  assert.equal(at(geometry[0]).speech,"Head north");
+  const departure=at(geometry[0]);
+  assert.equal(departure.speech,"Head north");
+  assert.equal(departure.remainingSec,1500);
   assert.equal(at(geometry[0]).speech,undefined);
   assert.equal(at(geometry[0],100).state,"weak");
   assert.equal(at(geometry[2]).state,"off");
@@ -82,6 +84,7 @@ test("continuous guidance: GPS simulation follows turns through to one final arr
     for(let j=0;j<=50;j++){
       const d=at(a.map((x,k)=>x+(b[k]-x)*j/50));
       if(i<4)assert.equal(d.state,"drive");
+      if(i===2 && j===50)assert.ok(Math.abs(d.remainingSec-750)<1);
       types.add(d.type);
       if(d.speech)spoken.push(d.speech);
     }
@@ -92,6 +95,7 @@ test("continuous guidance: GPS simulation follows turns through to one final arr
   assert.equal(at(geometry[0]).speech,undefined);
   assert.equal(at(geometry[0]).state,"finish");
   assert.equal(at(geometry[0],100).state,"finish");
+  assert.equal(at(geometry[0]).remainingSec,0);
   assert.equal(navigationInstructions([legs[0],legs[0]],geometry,"en"),undefined);
   assert.equal(matchesRoad(plan,geometry.slice().reverse(),"en"),false);
   assert.equal(matchesRoad(plan,geometry,"nl"),false);
@@ -111,7 +115,10 @@ test("continuous guidance: fixed and private sessions enforce ownership, checked
   const practice=new PersonalizedPracticeService({hometownSession:table});
   practice.getRoute=async()=>({snapshot:{...snapshot,source:"PRIVATE_ROUTE_E"}});
   await assert.rejects(practice.navigation("other","s","en"),/session required/);
+  await assert.rejects(practice.rejoin("other","s",{},"en"),/Active private/);
+  await assert.rejects(learning.rejoin("other","s",{},"en"),/Active practice/);
   const data=await practice.navigation("owner","s","en");
+  assert.equal(data.durationSec,1500);
   assert.equal(matchesRoad(data,geometry,"en"),true);
   assert.equal(data.progressM,100);
 });
@@ -148,6 +155,12 @@ test("continuous guidance: browser voice speaks once per cue, supports mute and 
   ui.setFix({timestamp:Date.now(),coords:{latitude:50,longitude:5,accuracy:4}});
   render();ui=render();
   assert.equal(spoken.filter(m=>m==="Head north").length,1);
+  ui=render();
+  assert.equal(ui.frameProps["data-expanded"],true);
+  assert.equal(ui.frameProps.role,"dialog");
+  ui.panel.props.children[0].props.children[2].props.onClick();
+  ui=render();
+  assert.equal(ui.frameProps["data-expanded"],false);
   const button=ui.panel.props.children[0].props.children[1];
   button.props.onClick();
   ui=render();
@@ -158,4 +171,65 @@ test("continuous guidance: browser voice speaks once per cue, supports mute and 
   ui.changeSession(null);
   assert.equal(render().panel,null);
   assert.ok(cancelled>=2);
+});
+
+test("automatic reroute: sustained deviation, timed return, cancellation and original route recovery",async t=>{
+  const {rejoinDrive,returnTarget}=require("../api/dist/src/learning/rejoin");
+  const snap={geometry,points:geometry,distanceM:driving.distanceM};
+  const {target,offset}=returnTarget(snap,50,1);
+  assert.equal(offset,105);
+  assert.equal(returnTarget(snap,0,0),undefined);
+  const origin=[5.0016,50.00045], onRoute=[5,50.00045];
+  const line=[origin,onRoute,target];
+  const saved=process.env.MAPBOX_DIRECTIONS_TOKEN;
+  process.env.MAPBOX_DIRECTIONS_TOKEN="synthetic";
+  t.after(()=>{if(saved===undefined)delete process.env.MAPBOX_DIRECTIONS_TOKEN;else process.env.MAPBOX_DIRECTIONS_TOKEN=saved;});
+  let reserved=0, calls=0;
+  t.mock.method(global,"fetch",async url=>{
+    const u=new URL(url);
+    assert.equal(u.searchParams.get("waypoints"),"0;1");
+    assert.equal(u.searchParams.get("language"),"en");
+    assert.ok(u.pathname.endsWith(origin.join(",")+";"+target.join(",")));
+    const steps=line.map((location,i)=>({duration:[15,10,0][i],
+      maneuver:{location,type:["depart","turn","arrive"][i],instruction:["Head west","Turn right","Arrive"][i]},
+      voiceInstructions:[{distanceAlongGeometry:25,announcement:"You will arrive at the destination"}]}));
+    return {ok:true,json:async()=>({code:"Ok",routes:[{duration:25,geometry:{coordinates:line},legs:[{steps}]}]})};
+  });
+  const fix={latitude:origin[1],longitude:origin[0],accuracyM:5,recordedAt:new Date().toISOString()};
+  const reserve=async()=>{reserved++};
+  await assert.rejects(rejoinDrive(snap,50,1,{...fix,recordedAt:new Date(0).toISOString()},"en",reserve),/recent position/);
+  assert.equal(reserved,0);
+  const detour=await rejoinDrive(snap,50,1,fix,"en",reserve);
+  assert.equal(reserved,1);
+  assert.equal(detour.rejoinM,105);
+  assert.equal(detour.navigation.steps.flatMap(s=>s.cues).length,0);
+  const timed={...plan,progressM:50,durationSec:1500,navigation:{...navigation,
+    steps:navigation.steps.map((s,i)=>({...s,durationSec:[600,300,300,300,0][i]}))}};
+  const nav=createNavigator(timed,async()=>{calls++;return detour;});
+  let now=100000;
+  const sample=(coordinate,sec=1,accuracy=5)=>{now+=sec*1000;return nav.update({timestamp:now,coordinate,accuracy,heading:null},now)};
+  const initial=sample(onRoute);
+  assert.ok(initial.remainingSec>1440 && initial.remainingSec<1450);
+  sample(origin);sample(origin,2);sample(origin,3,50);
+  sample(onRoute);
+  assert.equal(calls,0);
+  sample(origin);sample(origin,2);
+  assert.equal(sample(origin,3).rerouting,true);
+  await new Promise(r=>setImmediate(r));
+  const back=sample(origin);
+  assert.deepEqual(back.detour,line);
+  assert.equal(back.state,"drive");
+  assert.ok(back.remainingM>initial.remainingM+50);
+  assert.ok(Math.abs(back.remainingSec-(1525-600*105/navigation.steps[1].alongM))<1);
+  const resumed=sample(target);
+  assert.equal(resumed.state,"drive");
+  assert.equal(resumed.detour,undefined);
+  assert.ok(resumed.remainingM<initial.remainingM);
+  sample(origin);sample(origin,2);sample(origin,3);
+  assert.equal(calls,1);
+  let signal;
+  const cancel=createNavigator(timed,async(_,s)=>{signal=s;return detour;});
+  for(const n of [1,3,6])cancel.update({timestamp:now+n*1000,coordinate:origin,accuracy:5,heading:null},now+n*1000);
+  cancel.weak();
+  assert.ok(signal.aborted);
 });

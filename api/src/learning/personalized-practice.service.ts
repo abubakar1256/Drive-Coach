@@ -10,6 +10,8 @@ import { hometownPlace } from "./belgian-places";
 import { HometownGenerationDto, HometownReflectionDto, PrivateSessionDto } from "./dto/personalization.dto";
 import { type PreparationLevel } from "./preparation-policy";
 import { sameRoad, type NavigationLanguage } from "../routes/navigation-instructions";
+import { createHash } from "node:crypto";
+import { rejoinDrive, type RejoinDto } from "./rejoin";
 import { trackProgress } from "./practice-progress";
 import { CreateTrackPointDto } from "./dto/track.dto";
 import { plainToInstance } from "class-transformer";
@@ -101,6 +103,21 @@ export class PersonalizedPracticeService {
       await tx.preparationRoutingBudget.update({where:{bucket},data:{reserved:{increment:count}}});
     }
   }
+  async reserveRejoin(userId: string) {
+    if (!this.routingConfigured()) throw new ServiceUnavailableException("Routing allowance not configured");
+    // Share the approved Directions budget with generation. One cooldown
+    // per driver across sessions and API replicas. No GPS data in the key.
+    const bucket = "rejoin:"+createHash("sha256").update(userId).digest("hex");
+    await this.prisma.$transaction(async tx => {
+      await tx.$queryRawUnsafe('SELECT "id" FROM "User" WHERE "id"=$1 FOR UPDATE',userId);
+      const now = new Date(), seconds = Math.floor(now.getTime()/1000);
+      const last = await tx.preparationRoutingBudget.findUnique({where:{bucket}});
+      if (last && seconds-last.reserved < 45) throw new HttpException("Rejoin already requested",429);
+      await this.reserveRequests(tx,now,1);
+      await tx.preparationRoutingBudget.upsert({where:{bucket},create:{bucket,reserved:seconds},update:{reserved:seconds}});
+    });
+  }
+
   async reserveRouting(userId:string, requestKey:string) {
     if(!this.routingConfigured())throw new ServiceUnavailableException("Private routing is not enabled within an approved provider allowance. No requests were made.");
     await this.prisma.$transaction(async tx=>{
@@ -211,7 +228,14 @@ export class PersonalizedPracticeService {
       }
       navigation = result.navigation;
     }
-    return { navigation, geometry: snap.geometry, progressM: session.progressM };
+    return { navigation, geometry: snap.geometry, progressM: session.progressM, durationSec: snap.durationSec };
+  }
+
+  async rejoin(userId: string, id: string, fix: RejoinDto, language: NavigationLanguage) {
+    const session = await this.prisma.hometownSession.findFirst({where:{id,userId,completedAt:null}});
+    if (!session) throw new NotFoundException("Active private practice required");
+    const { snapshot } = await this.getRoute(userId,session.routeId);
+    return rejoinDrive(snapshot,session.progressM,session.visitedPoints,fix,language,()=>this.reserveRejoin(userId));
   }
   async track(userId:string,id:string,data:CreateTrackPointDto) {
     const dto=input(CreateTrackPointDto,data);
