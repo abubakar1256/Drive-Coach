@@ -27,6 +27,8 @@ export class PrivateSessionDto {
   @Equals(true) parked!: boolean;
 }
 export class HometownReflectionDto {
+  @IsOptional() @IsIn(["very_good","good","okay","difficult","very_difficult"]) overallFeeling?: string;
+  @IsOptional() @IsString() @Length(0,1000) instructorNotes?: string;
   @IsString() @Length(1,100) ownerId!: string;
   @IsArray() @ArrayUnique() @ArrayMaxSize(12) @IsIn([...focusCodes], { each: true }) difficultyCategories!: string[];
   @IsArray() @ArrayUnique() @ArrayMaxSize(12) @IsIn([...focusCodes], { each: true }) instructorCategories!: string[];

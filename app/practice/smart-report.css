@@ -1,0 +1,33 @@
+.smart-drive {
+  container-type:inline-size; padding:clamp(16px,3vw,26px); background:#fff; border-radius:20px;
+  border:1px solid #d6e6db; color:#10352e; margin:16px 0; text-align:left; overflow-wrap:anywhere;
+  font-variant-numeric:tabular-nums;
+}
+.smart-drive > header { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap }
+.smart-drive > header strong { color:#10352e; font-size:21px; letter-spacing:-.03em }
+.smart-drive > header span,.smart-drive > small { display:block; color:#516d64; font-size:13px; line-height:1.55 }
+.smart-drive dl { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:16px 0 10px }
+.smart-drive dl div { display:flex; flex-direction:column; justify-content:space-between; padding:13px; border-radius:13px; background:#f1f7f3 }
+.smart-drive dt { color:#45665d; font-size:13px }
+.smart-drive dd { margin:5px 0 0; font-weight:700; font-size:clamp(18px,5cqw,24px); line-height:1.2; color:#153f34 }
+.smart-drive details { margin-top:10px; color:#136a54; font-size:14px }
+.smart-drive summary,.drive-history summary { cursor:pointer; padding:9px 0; font-weight:600 }
+.smart-feedback { border-top:1px solid #dfe9e2; margin:14px 0; padding-top:16px }
+.smart-drive .smart-feedback strong,.smart-drive .smart-focus strong { display:block; color:inherit; font-size:15px }
+.smart-drive .smart-feedback p,.smart-drive .smart-focus p,.smart-drive details p { color:inherit; font-size:14px; line-height:1.55; margin:5px 0 12px; white-space:pre-line }
+.smart-focus { border-radius:14px; padding:16px; background:#10483e; color:#fff }
+.smart-drive .smart-focus p:last-child { margin-bottom:0; color:#e8f9ef }
+.drive-history { min-width:0; margin:10px 0; color:#126650; text-align:left }
+.drive-history > summary { font-size:14px }
+@container (min-width:620px) {
+  .smart-drive dl { grid-template-columns:repeat(4,minmax(0,1fr)) }
+  .smart-feedback { display:grid; grid-template-columns:1fr 1fr; column-gap:24px }
+  .smart-feedback strong:nth-of-type(2) { grid-row:1; grid-column:2 }
+}
+
+#private-summary { scroll-margin-top:110px }
+.smart-reflection-field { display:grid; gap:8px; margin:14px 0; font-size:14px; color:#153e33 }
+.smart-reflection-field select, .smart-reflection-field textarea {
+  width:100%; padding:12px; background:white; font:inherit; color:inherit;
+  border:1px solid #bdcec5; border-radius:12px; resize:vertical;
+}

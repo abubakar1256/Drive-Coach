@@ -11,6 +11,7 @@ import { sameRoad, type NavigationLanguage } from "../routes/navigation-instruct
 import { snapshotDistance, trackProgress, type PracticeSnapshot } from "./practice-progress";
 import type { Prisma } from "@prisma/client";
 import { BillingService } from "../billing/billing.service";
+import { feedbackSummary } from "./smart-report";
 import { buildDriveReport, gpsObservation, reviewItems } from "./drive-report";
 import { PersonalizedPracticeService } from "./personalized-practice.service";
 import { instructorPlan } from "./voice-instructor";
@@ -96,7 +97,7 @@ export class LearningService {
   async driveReport(userId: string, id: string) {
     const session = await this.prisma.practiceSession.findFirst({ where: { id, userId }, include: {
       route: { select: { name: true, slug: true, centre: {select: {slug:true}} } },
-      reflection: { select: { userId: true } }
+      reflection: { select: { userId:true,overallFeeling:true,difficultyCategories:true,instructorFeedback:true,instructorCategories:true,instructorNotes:true } }
     } });
     if (!session) throw new NotFoundException("Practice session not found");
     const samples = await this.prisma.practiceTrackPoint.findMany({ where: { sessionId: id }, orderBy: { recordedAt: "asc" }, take: 20001 });
@@ -107,6 +108,7 @@ export class LearningService {
     const report = buildDriveReport(session, samples.slice(0, 20000));
     // A historical practice report is not a back door to an expired paid route.
     return { id, route: session.route, ...report, completed: session.completionKind === "COMPLETED" && !!session.completedAt,
+      feedback:feedbackSummary(session.reflection?.userId===userId?session.reflection:null,report.review),
       reflected: session.reflection?.userId === userId, geometry: routeVisible ? report.geometry : [], routeVisible, truncated };
   }
 
@@ -114,7 +116,9 @@ export class LearningService {
     if (!dto.ratings || Object.keys(dto.ratings).length > reviewItems.length || Object.entries(dto.ratings).some(([key, value]) => !reviewItems.includes(key as typeof reviewItems[number]) || !["good", "practice", "not_assessed"].includes(value))) throw new BadRequestException("Invalid checklist ratings");
     return this.prisma.$transaction(async tx => {
       await tx.$queryRawUnsafe('SELECT "id" FROM "PracticeSession" WHERE "id" = $1 AND "userId" = $2 FOR UPDATE', id, userId);
-      const session = await tx.practiceSession.findFirst({ where: { id, userId } });
+      const session = await tx.practiceSession.findFirst({ where: { id, userId },include:{
+        reflection:{select:{userId:true,overallFeeling:true,difficultyCategories:true,instructorFeedback:true,instructorCategories:true,instructorNotes:true}}
+      } });
       if (!session) throw new NotFoundException("Practice session not found");
       if (!session.completedAt) throw new BadRequestException("End practice before completing your review while safely parked");
       if (!session.routeSnapshot) throw new BadRequestException("Legacy session has no route snapshot");
@@ -122,7 +126,7 @@ export class LearningService {
       // Additive session metadata; preserve the immutable route geometry and unrelated reflection.
       await tx.practiceSession.update({ where: { id }, data: { routeSnapshot: { ...snapshot, coachingReview: { source: dto.source, ratings: { ...dto.ratings }, notes: dto.notes, savedAt: new Date().toISOString() } } } });
       await tx.auditLog.create({ data: { userId, action: "DRIVE_REVIEW_SAVED", entity: "PracticeSession", entityId: id, metadata: { source: dto.source } } });
-      return { success: true };
+      return { success:true,feedback:feedbackSummary(session.reflection?.userId===userId?session.reflection:null,dto) };
     });
   }
 

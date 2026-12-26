@@ -10,6 +10,7 @@ import NextRoutePrompt from "./NextRoutePrompt";
 import GpsConsentDialog from "./GpsConsentDialog";
 import Link from "next/link";
 import DrivePreparation from "./DrivePreparation";
+import SessionSummary from "../practice/SmartReport";
 import RouteReflection from "../practice/RouteReflection";
 import GoogleMapsLinks from "./GoogleMapsLinks";
 import type { routeNavigationLinks } from "../../lib/route-utils";
@@ -181,6 +182,7 @@ export default function PracticeControls({ onNavigation, prepareVoice, instructo
       <button id="practice-end" className="start-practice-button is-active" onClick={() => void completePractice()} disabled={busy}>{locale === "nl" ? "Oefenrit stoppen" : "End practice"} <span>□</span></button>
     </>}
     {step === 3 && <>
+      {sessionId && <SessionSummary key={sessionId} id={sessionId} revision={Number(reflected)} />}
       {routeCompleted && sessionId && <RouteReflection key={sessionId} sessionId={sessionId} centreSlug={centreSlug} onSaved={()=>setReflected(true)} />}
       {(reportSession || sessionId) && <Link className="drive-report-link" href={`/practice/${reportSession ?? sessionId}`}>{nl ? "Bekijk ritverslag en checklist" : "View after-drive report & checklist"} ↗</Link>}
       {routeCompleted && reflected && <NextRoutePrompt routeLabel={routeLabel} nextRoute={nextRoute} centreSlug={centreSlug} paidCentreAccess={paidCentreAccess} completed={routeCompleted} />}

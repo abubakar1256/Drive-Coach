@@ -43,6 +43,8 @@ export class PersonalizationController {
   track(@Req() r:AuthenticatedRequest,@Param("id") id:string,@Body() d:CreateTrackPointDto) { return this.practice.track(r.user.sub,id,d); }
   @Patch("hometown-sessions/:id/end") @Header("Cache-Control","private, no-store")
   end(@Req() r:AuthenticatedRequest,@Param("id") id:string,@Body() d:PrivateSessionDto) { return this.practice.end(r.user.sub,id,d); }
+  @Get("hometown-sessions/:id/report") @Header("Cache-Control","private, no-store")
+  report(@Req() r:AuthenticatedRequest,@Param("id") id:string) {return this.practice.report(r.user.sub,id);}
   @Post("hometown-sessions/:id/reflection") @Header("Cache-Control","private, no-store")
   reflect(@Req() r:AuthenticatedRequest,@Param("id") id:string,@Body() d:HometownReflectionDto) { return this.practice.reflect(r.user.sub,id,d); }
 }

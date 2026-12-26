@@ -36,7 +36,7 @@ export class LearningController {
   @Delete("me/favorites/:routeId") removeFavorite(@Req() req: AuthenticatedRequest, @Param("routeId") routeId: string) { return this.learning.removeFavorite(req.user.sub, routeId); }
   @Get("me/practice-sessions") sessions(@Req() req: AuthenticatedRequest) { return this.learning.listSessions(req.user.sub); }
   @Get("practice-sessions/:id/report") @Header("Cache-Control", "private, no-store") report(@Req() req: AuthenticatedRequest, @Param("id") id: string) { return this.learning.driveReport(req.user.sub, id); }
-  @Post("practice-sessions/:id/review") review(@Req() req: AuthenticatedRequest, @Param("id") id: string, @Body() dto: SaveDriveReviewDto) { return this.learning.saveDriveReview(req.user.sub, id, dto); }
+  @Post("practice-sessions/:id/review") @Header("Cache-Control","private, no-store") review(@Req() req: AuthenticatedRequest, @Param("id") id: string, @Body() dto: SaveDriveReviewDto) { return this.learning.saveDriveReview(req.user.sub, id, dto); }
   @Get("me/route-assistant") routeAssistant(@Req() req: AuthenticatedRequest, @Query("routeId") routeId: string) { return this.learning.routeAssistant(req.user.sub, routeId); }
   @Get("me/drive-coach") driveCoach(@Req() req: AuthenticatedRequest, @Query("routeId") routeId?: string, @Query("mode") mode?: string) { return this.learning.driveCoach(req.user.sub, routeId, mode); }
   @Get("me/drive-coach/trigger") trigger(@Req() req: AuthenticatedRequest, @Query("routePointId") routePointId: string, @Query("distanceM") distanceM: string, @Query("sessionId") sessionId?: string, @Query("mode") mode?: string) { return this.learning.triggerVoiceTip(req.user.sub, routePointId, Number(distanceM), sessionId, mode); }

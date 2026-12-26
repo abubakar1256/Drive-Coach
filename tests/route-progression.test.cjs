@@ -195,6 +195,7 @@ test('actual practice handlers retain confirmed next-step after reflection, but 
         '../../lib/route-progression': helpers,
         './GoogleMapsLinks': {__esModule: true, default: () => null},
         './GpsConsentDialog': {__esModule: true, default: () => null},
+        '../practice/SmartReport':{__esModule:true,default:()=>null},
         '../practice/RouteReflection':{__esModule:true,default:reflectionComponent},
         './DrivePreparation': {__esModule: true, default: () => null},
         'next/link': {__esModule: true, default: props => React.createElement('a', props)},
