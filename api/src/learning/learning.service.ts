@@ -31,18 +31,22 @@ export class LearningService {
   }
 
   async dashboard(userId: string) {
-    const [userRows, favoriteRows, sessionRows, subscription] = await Promise.all([
-      this.query('SELECT "id", "email", "displayName", "role", "createdAt" FROM "User" WHERE "id" = $1', userId),
-      this.query('SELECT f."id", f."createdAt", r."id" AS "routeId", r."slug", r."name", r."durationMin", c."slug" AS "centreSlug", c."name" AS "centreName", c."city", COUNT(rp."id")::int AS "pointCount" FROM "Favorite" f JOIN "Route" r ON r."id" = f."routeId" JOIN "ExamCentre" c ON c."id" = r."centreId" LEFT JOIN "RoutePoint" rp ON rp."routeId" = r."id" WHERE f."userId" = $1 GROUP BY f."id", r."id", c."id" ORDER BY f."createdAt" DESC LIMIT 6', userId),
-      this.query('SELECT ps."id", ps."routeId", ps."startedAt", ps."completedAt", ps."completionKind", ps."durationSec", ps."completionPct", ps."notes", r."slug", r."name", c."name" AS "centreName", sr."speedCompliance", sr."rightOfWayConfidence", sr."roundaboutConfidence", sr."laneChangeConfidence", sr."observedSpeedKph", sr."speedLimitKph", sr."flaggedSpeeding", sr."missedRightOfWay", sr."overallFeeling", sr."difficultyCategories", sr."difficultyDetails", sr."instructorFeedback", sr."instructorCategories", sr."instructorNotes" FROM "PracticeSession" ps JOIN "Route" r ON r."id" = ps."routeId" JOIN "ExamCentre" c ON c."id" = r."centreId" LEFT JOIN "SelfReflection" sr ON sr."sessionId" = ps."id" WHERE ps."userId" = $1 ORDER BY ps."createdAt" DESC LIMIT 8', userId),
+    const [userRows, favoriteRows, sessionRows, subscription, [stats]] = await Promise.all([
+      this.query('SELECT "id", "email", "displayName", "role", "createdAt", "examDate" FROM "User" WHERE "id" = $1', userId),
+      this.query('SELECT f."id", f."createdAt", r."id" AS "routeId", r."slug", r."name", r."durationMin", c."slug" AS "centreSlug", c."name" AS "centreName", c."city", COUNT(rp."id")::int AS "pointCount" FROM "Favorite" f JOIN "Route" r ON r."id" = f."routeId" JOIN "ExamCentre" c ON c."id" = r."centreId" LEFT JOIN "RoutePoint" rp ON rp."routeId" = r."id" WHERE f."userId" = $1 GROUP BY f."id", r."id", c."id" ORDER BY f."createdAt" DESC', userId),
+      this.query('SELECT ps."id", ps."routeId", ps."startedAt", ps."completedAt", ps."completionKind", ps."durationSec", ps."completionPct", ps."notes", r."slug", r."name", c."name" AS "centreName", sr."speedCompliance", sr."rightOfWayConfidence", sr."roundaboutConfidence", sr."laneChangeConfidence", sr."observedSpeedKph", sr."speedLimitKph", sr."flaggedSpeeding", sr."missedRightOfWay", sr."overallFeeling", sr."difficultyCategories", sr."difficultyDetails", sr."instructorFeedback", sr."instructorCategories", sr."instructorNotes" FROM "PracticeSession" ps JOIN "Route" r ON r."id" = ps."routeId" JOIN "ExamCentre" c ON c."id" = r."centreId" LEFT JOIN "SelfReflection" sr ON sr."sessionId" = ps."id" AND sr."userId" = ps."userId" WHERE ps."userId" = $1 ORDER BY ps."createdAt" DESC LIMIT 8', userId),
       this.billing.subscription(userId),
+      this.query(`SELECT (SELECT COUNT(*)::int FROM "Favorite" WHERE "userId"=$1) AS "favoriteCount",
+        COUNT(*)::int AS "sessionCount",
+        COUNT(*) FILTER (WHERE "completionKind"='COMPLETED' AND "completedAt" IS NOT NULL)::int AS "completedSessions",
+        COALESCE(ROUND(AVG("completionPct")),0)::int AS "averageProgress"
+        FROM (SELECT "completionKind","completedAt","completionPct" FROM "PracticeSession" WHERE "userId"=$1
+          UNION ALL SELECT "completionKind","completedAt","completionPct" FROM "HometownSession" WHERE "userId"=$1) drives`, userId),
     ]);
     if (!userRows[0]) throw new NotFoundException("User not found");
     const sessions = sessionRows.map((row) => this.sessionShape(row));
-    const completed = sessions.filter((session) => session.completionKind === "COMPLETED").length;
-    const averageProgress = sessions.length ? Math.round(sessions.reduce((sum, session) => sum + session.completionPct, 0) / sessions.length) : 0;
     const reflection = sessionRows.find((row) => row.speedCompliance !== null || row.rightOfWayConfidence !== null || row.roundaboutConfidence !== null || row.laneChangeConfidence !== null || row.observedSpeedKph !== null || row.speedLimitKph !== null || row.flaggedSpeeding || row.missedRightOfWay);
-    return { user: userRows[0], subscription, stats: { favoriteCount: favoriteRows.length, sessionCount: sessions.length, completedSessions: completed, averageProgress }, favorites: favoriteRows, sessions, recommendations: this.recommendations(reflection) };
+    return { user: userRows[0], subscription, stats, favorites: favoriteRows, sessions, recommendations: this.recommendations(reflection) };
   }
 
   async listFavorites(userId: string) {

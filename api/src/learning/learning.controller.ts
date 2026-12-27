@@ -3,13 +3,14 @@ import { AuthenticatedRequest, JwtAuthGuard } from "../auth/auth.guard";
 import { CreatePracticeSessionDto, CreateReflectionDto, UpdatePracticeSessionDto, SaveDriveReviewDto } from "./dto/learning.dto";
 import { CreateTrackPointDto } from "./dto/track.dto";
 import { RejoinDto } from "./rejoin";
+import { DashboardService } from "./dashboard.service";
 import { LearningService } from "./learning.service";
 import { PointReflectionDto } from "./point-reflections";
 
 @Controller()
 @UseGuards(JwtAuthGuard)
 export class LearningController {
-  constructor(private readonly learning: LearningService) {}
+  constructor(private readonly learning: LearningService, private readonly dashboardData:DashboardService) {}
 
   @Post("practice-sessions/:id/rejoin") @Header("Cache-Control","private, no-store")
   rejoin(@Req() req:AuthenticatedRequest,@Param("id") id:string,@Body() fix:RejoinDto,@Query("language") lang?:string) {
@@ -30,7 +31,13 @@ export class LearningController {
     return this.learning.reviewPoints(req.user.sub,id,dto);
   }
 
-  @Get("me/dashboard") dashboard(@Req() req: AuthenticatedRequest) { return this.learning.dashboard(req.user.sub); }
+  @Get("me/dashboard") @Header("Cache-Control","private, no-store")
+  async dashboard(@Req() req: AuthenticatedRequest) {
+    const [dashboard,overview]=await Promise.all([
+      this.learning.dashboard(req.user.sub),this.dashboardData.overview(req.user.sub)
+    ]);
+    return {...dashboard,overview};
+  }
   @Get("me/favorites") favorites(@Req() req: AuthenticatedRequest) { return this.learning.listFavorites(req.user.sub); }
   @Post("me/favorites/:routeId") addFavorite(@Req() req: AuthenticatedRequest, @Param("routeId") routeId: string) { return this.learning.addFavorite(req.user.sub, routeId); }
   @Delete("me/favorites/:routeId") removeFavorite(@Req() req: AuthenticatedRequest, @Param("routeId") routeId: string) { return this.learning.removeFavorite(req.user.sub, routeId); }

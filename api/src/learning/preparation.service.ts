@@ -39,10 +39,10 @@ export class PreparationService {
     return { ownerId: userId, version: profile?.version ?? 0, revision: profile?.revision ?? null, saved: Boolean(profile), preferredName: profile?.preferredName ?? user.displayName ?? "", age: profile?.age ?? null, centreId: profile?.centreId ?? null, centre: profile?.centre ?? null, homeTown: profile?.homeTown ?? "", preferredLevel: level, focus, ...(history ? { history } : {}), privacy: "Private optional preparation preferences. Town/area only; no home address, GPS lookup or age-based ability inference. Saving does not change your plan, trial or purchased centre." };
   }
 
-  async history(userId: string, level: PreparationLevel) {
-    const now = new Date(), since = new Date(now.getTime() - 90 * 86400000);
+  async history(userId: string, level: PreparationLevel, now = new Date()) {
+    const since = new Date(now.getTime() - 90 * 86400000);
     const [reflections, checklists, hometown] = await Promise.all([
-      this.prisma.selfReflection.findMany({ where: { userId, session: { completedAt: { not: null }, startedAt: { gte: since } } }, orderBy: [{ session: { startedAt: "desc" } }, { id: "desc" }], take: 30, select: { sessionId: true, updatedAt: true, session: { select: { startedAt: true } }, difficultyCategories: true, instructorFeedback: true, instructorCategories: true, flaggedSpeeding: true, missedRightOfWay: true, speedCompliance: true, rightOfWayConfidence: true, roundaboutConfidence: true, laneChangeConfidence: true } }),
+      this.prisma.selfReflection.findMany({ where: { userId, session: { userId, completedAt: { not: null }, startedAt: { gte: since } } }, orderBy: [{ session: { startedAt: "desc" } }, { id: "desc" }], take: 30, select: { sessionId: true, updatedAt: true, session: { select: { startedAt: true } }, difficultyCategories: true, instructorFeedback: true, instructorCategories: true, flaggedSpeeding: true, missedRightOfWay: true, speedCompliance: true, rightOfWayConfidence: true, roundaboutConfidence: true, laneChangeConfidence: true } }),
       this.prisma.practiceSession.findMany({ where: { userId, completedAt: { not: null }, startedAt: { gte: since }, routeSnapshot: { path: ["coachingReview"], not: Prisma.DbNull } }, orderBy: [{ startedAt: "desc" }, { id: "desc" }], take: 30, select: { id: true, startedAt: true, routeSnapshot: true } }),
       this.prisma.hometownSession.findMany({ where: { userId, completedAt: { not: null }, startedAt: { gte: since }, reflectedAt: { not: null } }, orderBy: [{ startedAt: "desc" }, { id: "desc" }], take: 30, select: { id: true, startedAt: true, reflectedAt: true, reflection: true } }),
     ]);

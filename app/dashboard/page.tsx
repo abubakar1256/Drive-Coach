@@ -4,12 +4,9 @@ import LanguageSwitcher from "../LanguageSwitcher";
 import AccountNavLink from "../AccountNavLink";
 import LocalizedNavLinks, { LocalizedNavText } from "../LocalizedNavLinks";
 import SiteFooter from "../SiteFooter";
-import { getServerLocale } from "../../lib/serverLocale";
-import { siteCopy } from "../../lib/siteCopy";
 import MobileMenu from "../MobileMenu";
 
 export default function DashboardPage() {
-  const copy = siteCopy[getServerLocale()].dashboard;
   return (
     <main className="dashboard-page">
       <nav className="nav shell inner-nav">
@@ -19,7 +16,6 @@ export default function DashboardPage() {
         <MobileMenu links={[{ href: "/centres", label: "Test centres" }, { href: "/#pricing", label: "Pricing" }, { href: "/account", label: "My account" }]} />
       </nav>
       <section className="shell dashboard-shell">
-        <div className="dashboard-heading"><div><p className="eyebrow"><span className="eyebrow-dot" /> {copy.eyebrow}</p><h1>{copy.title}<br /><em>{copy.accent}</em></h1><p>{copy.description}</p></div><Link className="button" href="/centres">{copy.explore} <span>↗</span></Link></div>
         <DashboardPanel />
       </section>
       <SiteFooter />
