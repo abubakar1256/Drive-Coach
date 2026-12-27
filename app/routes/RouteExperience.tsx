@@ -140,15 +140,16 @@ export default function RouteExperience({ centre, routeId, routeSlug, initialDri
           : (nl ? "Deze route heeft een nieuwe wegcontrole nodig voordat je kunt starten." : "This route needs a fresh road check before practice can start.")}</p>
         <button type="button" onClick={() => setCheckAttempt(attempt => attempt + 1)}>{nl ? "Route opnieuw controleren" : "Retry route check"}</button>
       </div>}
-        {navigationLinks && <PracticeControls key={`${routeSlug}-${accessMode}-${hasVoiceAccess}`} onNavigation={guidance.changeSession} onFix={guidance.setFix} prepareVoice={guidance.prepareVoice} routeLabel={routeLabel} nextRoute={nextRoute} centreSlug={centre.slug} paidCentreAccess={hasVoiceAccess} routeId={routeId} routeSlug={routeSlug} navigationLinks={navigationLinks} practiceReady={accessMode === "full" && Boolean(driving?.valid)} onPositionUpdate={handlePositionUpdate} onTrackingChange={setTracking} onPracticeStart={resetPracticeTrack} coach={<RouteCoach key={`${routeSlug}-${accessMode}-${hasVoiceAccess}`} routeId={routeId} />} />}
+        {navigationLinks && <PracticeControls key={`${routeSlug}-${accessMode}-${hasVoiceAccess}`} onNavigation={guidance.changeSession} onFix={guidance.setFix} prepareVoice={guidance.prepareVoice} instructorSetup={guidance.instructorSetup} routeLabel={routeLabel} nextRoute={nextRoute} centreSlug={centre.slug} paidCentreAccess={hasVoiceAccess} routeId={routeId} routeSlug={routeSlug} navigationLinks={navigationLinks} practiceReady={accessMode === "full" && Boolean(driving?.valid)} onPositionUpdate={handlePositionUpdate} onTrackingChange={setTracking} onPracticeStart={resetPracticeTrack} coach={<RouteCoach key={`${routeSlug}-${accessMode}-${hasVoiceAccess}`} routeId={routeId} />} />}
       </aside>
-      <div className="route-detail-map" id="route-map">
+      <div {...guidance.frameProps} className="route-detail-map navigation-frame" id="route-map">
         {guidance.panel}
         <div className="route-map-topbar">
           <strong>{nl ? "Routekaart" : "Route map"}</strong>
           {navigationLinks && <a href="#practice-controls">{nl ? "Naar de stappen" : "Go to steps"} ↑</a>}
         </div>
-        {hasMapboxToken ? <MapboxRouteMap key={routeSlug} centre={activeCentre} livePosition={livePosition} liveTrack={liveTrack} tracking={tracking} navigating={guidance.active} bearing={guidance.bearing} /> : <div className="route-map route-map-tall"><p role="status">{nl ? "Kaart niet beschikbaar. " : "Map unavailable."}</p></div>}
+        {hasMapboxToken ? <MapboxRouteMap key={routeSlug} centre={activeCentre} livePosition={livePosition} liveTrack={liveTrack} tracking={tracking} navigating={guidance.active} detour={guidance.detour} bearing={guidance.bearing} /> : <div className="route-map route-map-tall"><p role="status">{nl ? "Kaart niet beschikbaar. " : "Map unavailable."}</p></div>}
+        {guidance.footer}
       </div>
     </div>}
     <p className="guide-note">{sourceLabel ? localizeText(sourceLabel, locale).replace(/([^.!?])$/, "$1.") : (nl ? "Dit is een oefenroute." : "This is a practice route.")} {nl ? "Volg altijd de actuele verkeersborden." : "Always follow current road signs."}</p>

@@ -155,6 +155,7 @@ model HometownSession {
   visitedPoints Int @default(0)
   completionKind String @default("TRACKING")
   lastSampleAt DateTime?
+  reportStats Json?
   reflection Json?
   reflectedAt DateTime?
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)

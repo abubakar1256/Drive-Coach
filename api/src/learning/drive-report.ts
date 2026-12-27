@@ -27,6 +27,7 @@ export function buildDriveReport(session: { startedAt: Date | string; completedA
   const points = snapshot?.points ?? [], geometry = snapshot?.geometry ?? [];
   const events: Array<{ kind: string; at: string; latitude: number; longitude: number; confidence: string; detail: string; tip: string }> = [];
   let distanceM = 0, coveredSec = 0, gaps = 0, weakSamples = 0, usableSamples = 0, maxSpeedKph: number | null = null;
+  let previousUsable=false;
   let previous: Sample | null = null, offStart: Sample | null = null, offCount = 0, deviationOpen = false;
   let distanceAnchor: Sample | null = null;
   let segment = 0;
@@ -37,10 +38,11 @@ export function buildDriveReport(session: { startedAt: Date | string; completedA
     const observation = snapshot ? gpsObservation(snapshot, sample) : { status: "unavailable" };
     const delta = previous ? (at - new Date(previous.recordedAt).getTime()) / 1000 : 0;
     const movement = previous ? metres([previous.longitude, previous.latitude], [sample.longitude, sample.latitude]) : 0;
-    const jump = delta > 0 && movement / delta > 55;
-    const continuous = previous && delta > 0 && delta <= 30 && !jump && previous.accuracyM !== null && previous.accuracyM >= 0 && previous.accuracyM <= 35;
-    if (previous && (delta > 30 || jump)) gaps++;
-    if (observation.status === "weak_signal" || observation.status === "unavailable" || jump) {
+    const weak = observation.status === "weak_signal" || observation.status === "unavailable";
+    const jump: boolean = !weak && previousUsable && delta > 0 && delta <= 30 && movement / delta > 55;
+    const continuous = previousUsable && delta > 0 && delta <= 30 && !jump;
+    if (previousUsable && (delta > 30 || delta <= 0 || jump)) gaps++;
+    if (weak || jump) {
       weakSamples++; offStart = null; offCount = 0; deviationOpen = false; distanceAnchor = null;
     } else {
       usableSamples++;
@@ -64,13 +66,14 @@ export function buildDriveReport(session: { startedAt: Date | string; completedA
         }
       } else { offStart = null; offCount = 0; deviationOpen = false; }
     }
+    previousUsable = !jump && !weak;
     previous = sample;
   }
   const durationSec = Math.max(0, Math.floor((end - start) / 1000));
   const coveragePct = durationSec ? Math.min(100, Math.round(coveredSec / durationSec * 100)) : 0;
   const visitedPoints = Math.min(points.length, Math.max(0, session.visitedPoints));
   return { version: 1, ended: Boolean(session.completedAt), startedAt: session.startedAt, completedAt: session.completedAt, durationSec, completionPct: session.completionPct,
-    gps: { sampleCount: samples.length, usableSamples, weakSamples, gaps, coveragePct, distanceM: Math.round(distanceM), maxSpeedKph: maxSpeedKph === null ? null : Math.round(maxSpeedKph), confidence: usableSamples >= 10 && coveragePct >= 70 ? "medium" : "low" },
+    gps: { coveredSec:Math.floor(coveredSec),deviationCount:events.length,deviations:events.slice(0,30).map(e=>e.at),sampleCount: samples.length, usableSamples, weakSamples, gaps, coveragePct, distanceM: Math.round(distanceM), maxSpeedKph: maxSpeedKph === null ? null : Math.round(maxSpeedKph), confidence: usableSamples >= 10 && coveragePct >= 70 ? "medium" : "low" },
     points: { total: points.length, visited: visitedPoints, unconfirmed: points.length - visitedPoints },
     events, review: snapshot?.coachingReview ?? null,
     geometry: geometry.filter((_, i) => i % Math.max(1, Math.ceil(geometry.length / 800)) === 0 || i === geometry.length - 1),

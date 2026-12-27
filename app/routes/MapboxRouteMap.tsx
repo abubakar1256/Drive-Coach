@@ -16,10 +16,11 @@ type Props = {
   liveTrack: Coordinate[];
   tracking: boolean;
   navigating?: boolean;
+  detour?: Coordinate[];
   bearing?: number;
 };
 
-export default function MapboxRouteMap({ centre, selectedIndex = 0, onSelect, livePosition, liveTrack, tracking, navigating = false, bearing }: Props) {
+export default function MapboxRouteMap({ centre, selectedIndex = 0, onSelect, livePosition, liveTrack, tracking, navigating = false, bearing, detour }: Props) {
   const locale = useCurrentLocale();
   const nl = locale === "nl";
   const containerRef = useRef<HTMLDivElement>(null);
@@ -29,7 +30,8 @@ export default function MapboxRouteMap({ centre, selectedIndex = 0, onSelect, li
   const [mapReady, setMapReady] = useState(false);
   const [showPoints, setShowPoints] = useState(false);
   const [followPosition, setFollowPosition] = useState(false);
-  const nearRoute = livePosition !== null && distanceToPracticeRoute(livePosition, centre.roadGeometry ?? []) <= 200;
+  const nearRoute = livePosition !== null && (distanceToPracticeRoute(livePosition, centre.roadGeometry ?? []) <= 200 ||
+    Boolean(detour && distanceToPracticeRoute(livePosition,detour) <= 200));
   const roadLoop = routeLoopSummary(centre.roadGeometry?.map(([longitude, latitude]) => ({longitude, latitude})) ?? [], 25);
   const loop = { closed: routeLoopSummary(centre.routePoints).closed && roadLoop.closed, direction: roadLoop.direction };
 
@@ -58,6 +60,9 @@ export default function MapboxRouteMap({ centre, selectedIndex = 0, onSelect, li
       map.addLayer({ id: "practice-route-direction", type: "symbol", source: "practice-route", layout: { "symbol-placement": "line", "symbol-spacing": 100, "text-field": "▶", "text-size": 15, "text-keep-upright": false, "text-rotation-alignment": "map" }, paint: { "text-color": "#ffffff", "text-halo-color": "#1e5c4a", "text-halo-width": 1 } });
       map.addSource("practice-track", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
       map.addLayer({ id: "practice-track-line", type: "line", source: "practice-track", paint: { "line-color": "#ef8069", "line-width": 5, "line-opacity": 0.95, "line-dasharray": [1, 1.2] } });
+      map.addSource("practice-return", {type:"geojson", data:{type:"FeatureCollection",features:[]}});
+      map.addLayer({id:"return-outline", type:"line", source:"practice-return", paint:{"line-color":"#ffffff","line-width":10}});
+      map.addLayer({id:"return-path", type:"line", source:"practice-return", paint:{"line-color":"#1169ce","line-width":6}});
       const bounds = (centre.roadGeometry?.length ? centre.roadGeometry : coordinates).reduce((bounds, coordinate) => bounds.extend(coordinate as [number, number]), new mapboxgl.LngLatBounds(coordinates[0], coordinates[0]));
       map.fitBounds(bounds, { padding: 70, duration: 0 });
       setMapReady(true);
@@ -115,6 +120,14 @@ export default function MapboxRouteMap({ centre, selectedIndex = 0, onSelect, li
   }, [liveTrack, mapReady]);
 
   useEffect(() => {
+    if (!mapReady) return;
+    const source = mapRef.current?.getSource("practice-return") as mapboxgl.GeoJSONSource | undefined;
+    source?.setData({type:"FeatureCollection",features:detour?.length ? [{
+      type:"Feature",properties:{},geometry:{type:"LineString",coordinates:detour}
+    }] : []});
+  },[detour,mapReady]);
+
+  useEffect(() => {
     const container = containerRef.current;
     if (!container || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => mapRef.current?.resize());
@@ -154,6 +167,7 @@ export default function MapboxRouteMap({ centre, selectedIndex = 0, onSelect, li
     const coordinates = centre.roadGeometry?.length ? centre.roadGeometry : centre.routeCoordinates;
     if (!mapRef.current || !mapReady || !coordinates.length) return;
     const bounds = coordinates.reduce((bounds, point) => bounds.extend(point), new mapboxgl.LngLatBounds(coordinates[0], coordinates[0]));
+    detour?.forEach(p => bounds.extend(p));
     mapRef.current.fitBounds(bounds, { padding: 70, duration: 450, bearing: 0, pitch: 0 });
   }
 

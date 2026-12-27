@@ -1,0 +1,86 @@
+import { BadRequestException, ServiceUnavailableException } from "@nestjs/common";
+import { IsDateString, IsNumber, IsOptional, Max, Min } from "class-validator";
+import { navigationInstructions, type NavigationLanguage } from "../routes/navigation-instructions";
+import type { Coordinate } from "../routes/route-quality";
+import { metres, snapshotDistance, type PracticeSnapshot } from "./practice-progress";
+
+export class RejoinDto {
+  @IsNumber() @Min(-90) @Max(90) latitude!: number;
+  @IsNumber() @Min(-180) @Max(180) longitude!: number;
+  @IsNumber() @Min(0) @Max(25) accuracyM!: number;
+  @IsNumber() @Min(0) @Max(360) @IsOptional() heading?: number;
+  @IsDateString() recordedAt!: string;
+}
+
+function pointAt(geometry: Coordinate[], offset: number): Coordinate {
+  for (let i = 1; i < geometry.length; i++) {
+    const a = geometry[i-1], b = geometry[i], length = metres(a,b);
+    if (length && offset <= length) return [a[0]+(b[0]-a[0])*offset/length, a[1]+(b[1]-a[1])*offset/length];
+    offset -= length;
+  }
+  return geometry[geometry.length-1];
+}
+
+// The saved drive owns the destination. Never accept an arbitrary target,
+// shortcut to the loop finish, or grant progress for a detour.
+export function returnTarget(snapshot: PracticeSnapshot, progress: number, visited: number) {
+  const line = snapshot.geometry;
+  if (!Array.isArray(line) || line.length < 3 || !Number.isFinite(progress) || progress < 0 || visited < 1) return;
+  const length = snapshotDistance(line);
+  if (length - progress < 30) return;
+  const next = snapshot.points[visited];
+  let offset = Math.min(progress + 55, length - 12);
+  // Stop advancing the target at an outstanding anchor on the next stretch.
+  if (next) {
+    let best = Infinity;
+    for (let m=progress; m<=progress+60 && m<length; m+=5) {
+      const d = metres(next,pointAt(line,m));
+      if (d < 20 && d < best) { best = d; offset = Math.min(m,length-12); }
+    }
+  }
+  const target = pointAt(line,offset), ahead = pointAt(line,offset+12);
+  const angle = Math.atan2((ahead[0]-target[0])*Math.cos(target[1]*Math.PI/180),ahead[1]-target[1])*180/Math.PI;
+  return { target, offset, bearing: (Math.round(angle)+360)%360 };
+}
+
+export async function rejoinDrive(snapshot: PracticeSnapshot, progress: number, visited: number,
+  fix: RejoinDto, language: NavigationLanguage, reserve: () => Promise<void>) {
+  const target = returnTarget(snapshot,progress,visited);
+  const origin: Coordinate = [fix.longitude,fix.latitude];
+  const age = Date.now() - Date.parse(fix.recordedAt);
+  if (!target || !Number.isFinite(age) || age > 9000 || age < -3000 || !Number.isFinite(fix.accuracyM) ||
+      fix.accuracyM > 25 || fix.accuracyM < 0 || !origin.every(Number.isFinite) ||
+      metres(origin,target.target) > 5000 || metres(origin,target.target) < 15)
+    throw new BadRequestException("A recent position near the active drive is required");
+  const token = process.env.MAPBOX_DIRECTIONS_TOKEN ?? process.env.NEXT_PUBLIC_MAPBOX_TOKEN;
+  if (!token) throw new ServiceUnavailableException("Routing unavailable");
+  await reserve();
+  const params = new URLSearchParams({
+    access_token:token, geometries:"geojson", overview:"full", steps:"true",
+    language:language === "nl" ? "nl-BE" : "en", voice_instructions:"true", voice_units:"metric",
+    bearings: (Number.isFinite(fix.heading) ? (Math.round(fix.heading!)%360)+",50" : "")+";"+target.bearing+",50",
+    radiuses:"35;12", waypoints:"0;1"
+  });
+  try {
+    const url = "https://api.mapbox.com/directions/v5/mapbox/driving/"+origin.join(",")+";"+target.target.join(",")+"?"+params;
+    const response = await fetch(url,{signal:AbortSignal.timeout(8000),cache:"no-store"});
+    if (!response.ok) throw Error();
+    const body = await response.json();
+    const route = body.routes?.[0], geometry = route?.geometry?.coordinates;
+    if (body.code !== "Ok" || !Array.isArray(geometry) || geometry.length < 2 || geometry.length > 12000 ||
+        geometry.some(p=>!Array.isArray(p) || p.length!==2 || !p.every(Number.isFinite) || Math.abs(p[0])>180 || Math.abs(p[1])>90) ||
+        !Number.isFinite(route.duration) || route.duration<=0 || route.duration>2700 ||
+        metres(origin,geometry[0])>35 || metres(target.target,geometry.at(-1))>15 || snapshotDistance(geometry)>20000) throw Error();
+    const navigation = navigationInstructions(route.legs,geometry,language);
+    if (!navigation) throw Error();
+    // The connector's end is a merge onto the saved route, never a stop.
+    navigation.steps.at(-1)!.cues = [];
+    // Compound turn announcements can also mention arrival before the last step.
+    for (const step of navigation.steps) {
+      step.cues = step.cues.filter(cue => !/\b(arriv\w*|destination|bestemming|aankomst|aangekomen)\b/i.test(cue.text));
+    }
+    return { geometry, navigation, progressM:0, durationSec:route.duration, rejoinM:target.offset };
+  } catch {
+    throw new ServiceUnavailableException("Could not verify a road back to the practice route");
+  }
+}

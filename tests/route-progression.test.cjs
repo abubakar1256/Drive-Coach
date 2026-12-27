@@ -63,9 +63,9 @@ test('Last fixed route leads to Route E at each catalogue size, even with extras
   }
 });
 test('Route E reflects each catalogue size and only offers generation after saving',()=>{
-  function render({total=4,paid=true,complete=true,reviewed=false,latestId=null,configured=true,locale='en',wait=null}={}){
+  function render({total=4,paid=true,complete=true,reviewed=false,latestId=null,configured=true,locale='en',wait=null,progress,automatic=true}={}){
     let i=0;
-    const state=[{wait,complete,reviewed,latestId,configured,steps:steps.slice(0,total).map((s,j)=>({...s,letter:'ABCD'[j],sessionId:'drive-'+j,reflected:reviewed,done:complete||j<3,skills:['roundabouts']})),extra:[],focus:['roundabouts'],pointCount:32},'', ['roundabouts'],true,!reviewed,false,0,wait?.remainingMs??0,0];
+    const state=[{progress,automatic,wait,complete,reviewed,latestId,configured,steps:steps.slice(0,total).map((s,j)=>({...s,letter:'ABCD'[j],sessionId:'drive-'+j,reflected:reviewed,done:complete||j<3,skills:['roundabouts']})),extra:[],focus:['roundabouts'],pointCount:32},'', ['roundabouts'],true,!reviewed,false,0,wait?.remainingMs??0,0];
     const component=load('app/centres/RouteEPanel.tsx',{
       '../../lib/point-skills':load('lib/point-skills.ts'),
       react:{...React,useEffect:()=>{},useState:v=>[state[i++]??v,()=>{}],useRef:current=>({current})},
@@ -93,7 +93,18 @@ test('Route E reflects each catalogue size and only offers generation after savi
   assert.match(waiting,/<button class="button" disabled=""/);
   assert.doesNotMatch(render({reviewed:true}),/<button class="button" disabled/);
   assert.doesNotMatch(render({reviewed:true,configured:false}),/Create Route E/);
-  const nl=render({reviewed:true,latestId:'saved',locale:'nl'});
+  const progress={suggested:['lanes'],skills:[
+    {code:'lanes',baseline:1,repeated:2,supported:1,better:0,improved:false},
+    {code:'priority',baseline:1,repeated:0,supported:0,better:2,improved:true}],
+    history:[{date:'2026-10-01T10:00:00Z',completed:true,needs:['lanes'],better:['priority']}]};
+  const personal=render({reviewed:true,progress,automatic:false});
+  assert.match(personal,/My improvement history/);
+  assert.match(personal,/Reported improvement/);
+  assert.match(personal,/Resume automatic recommendations/);
+  assert.doesNotMatch(render({reviewed:false,progress}),/My improvement history/);
+  const nl=render({reviewed:true,latestId:'saved',locale:'nl',progress});
+  assert.match(nl,/Mijn voortgang/);
+  assert.match(nl,/Rijstrookkeuze/);
   assert.match(nl,/Andere Route E maken/);assert.match(nl,/\/hometown\/saved/);assert.match(nl,/Rotondes/);
 });
 test('parked review saves exactly one visited point before advancing, resets answers and keeps failures retryable',async()=>{
@@ -195,6 +206,7 @@ test('actual practice handlers retain confirmed next-step after reflection, but 
         '../../lib/route-progression': helpers,
         './GoogleMapsLinks': {__esModule: true, default: () => null},
         './GpsConsentDialog': {__esModule: true, default: () => null},
+        '../practice/SmartReport':{__esModule:true,default:()=>null},
         '../practice/RouteReflection':{__esModule:true,default:reflectionComponent},
         './DrivePreparation': {__esModule: true, default: () => null},
         'next/link': {__esModule: true, default: props => React.createElement('a', props)},

@@ -9,11 +9,12 @@ import "./live-navigation.css";
 const API = process.env.NEXT_PUBLIC_API_URL ?? "/api/v1";
 type Coordinate = [number,number];
 
-function speak(text: string, nl: boolean, failed: () => void) {
+function speak(text: string, nl: boolean, failed: () => void, reminder = false) {
   try {
     if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) return failed();
     const synth = window.speechSynthesis;
-    synth.cancel();
+    if (reminder && (synth.speaking || synth.pending)) return;
+    if (!reminder) synth.cancel();
     const utterance = new window.SpeechSynthesisUtterance(text);
     utterance.lang = nl ? "nl-BE" : "en-GB";
     const voices = synth.getVoices();
@@ -23,16 +24,26 @@ function speak(text: string, nl: boolean, failed: () => void) {
       if (!["canceled","interrupted"].includes(event.error)) failed();
     };
     synth.speak(utterance);
+    return utterance;
   } catch { failed(); }
 }
 
 // Both session types supply the existing consented GPS stream. No second
-// geolocation watch, external GPS upload or Directions calls per sample.
+// watch. A confirmed deviation can request a short return route.
 export function useLiveNavigation(road: Coordinate[] | undefined, privateDrive = false) {
   const nl = useCurrentLocale() === "nl";
   const [session, setSession] = useState<string | null>(null);
   const [fix, setFix] = useState<GeolocationPosition | null>(null);
   const [voice, setVoice] = useState(true);
+  const [instructor,setInstructor] = useState(false);
+  const activeTip = useRef<SpeechSynthesisUtterance | null>(null);
+  function changeInstructor(enabled:boolean) {
+    if (!enabled && activeTip.current) {
+      activeTip.current=null;
+      window.speechSynthesis?.cancel();
+    }
+    setInstructor(enabled);
+  }
   const [voiceError, setVoiceError] = useState(false);
   const [retry, setRetry] = useState(0);
   const [run, setRun] = useState(0);
@@ -41,7 +52,62 @@ export function useLiveNavigation(road: Coordinate[] | undefined, privateDrive =
   const [direction, setDirection] = useState<Direction>();
   const [engine, setEngine] = useState<ReturnType<typeof createNavigator>>();
   const banner = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const [expanded,setExpanded] = useState(false);
+  const opened = useRef(false);
+  const isFull = Boolean(session && expanded);
+  const collapse = useCallback(() => {
+    if (document.fullscreenElement && document.fullscreenElement === frameRef.current) {
+      void document.exitFullscreen().catch(()=>undefined);
+    }
+    setExpanded(false);
+  },[]);
+  function expand() {
+    opened.current = true;
+    setExpanded(true);
+    // Immersive viewport mode also works in mobile browsers without the native API.
+    const frame = frameRef.current;
+    if (document.fullscreenEnabled && frame?.requestFullscreen) {
+      void frame.requestFullscreen().catch(()=>undefined);
+    }
+  }
+  useEffect(() => {
+    if (!isFull) return;
+    const frame = frameRef.current;
+    if (!frame) return;
+    const previous = document.activeElement;
+    const oldOverflow = document.documentElement.style.overflow;
+    document.documentElement.style.overflow = "hidden";
+    const inert: HTMLElement[] = [];
+    for (let node: HTMLElement | null = frame; node?.parentElement && node !== document.body; node = node.parentElement) {
+      for (const other of Array.from(node.parentElement.children)) {
+        if (other !== node && other instanceof HTMLElement && !other.inert && !["SCRIPT","STYLE","LINK"].includes(other.tagName)) {
+          other.inert = true;
+          inert.push(other);
+        }
+      }
+    }
+    frame.focus({preventScroll:true});
+    const key = (event: KeyboardEvent) => { if (event.key === "Escape") collapse(); };
+    const changed = () => { if (!document.fullscreenElement) setExpanded(false); };
+    document.addEventListener("keydown",key);
+    document.addEventListener("fullscreenchange",changed);
+    return () => {
+      document.removeEventListener("keydown",key);
+      document.removeEventListener("fullscreenchange",changed);
+      document.documentElement.style.overflow = oldOverflow;
+      inert.forEach(el => {el.inert=false;});
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({preventScroll:true});
+    };
+  },[isFull,collapse]);
+  useEffect(() => {
+    if (!opened.current && session && direction?.state === "drive") {
+      opened.current = true;
+      setExpanded(true);
+    }
+  },[session,direction?.state]);
   const speakNow = useCallback((text: string) => {
+    activeTip.current=null;
     if (!document.hidden) speak(text,nl,() => setVoiceError(true));
   },[nl]);
   // Called synchronously by the GPS consent button to enable mobile speech.
@@ -51,13 +117,15 @@ export function useLiveNavigation(road: Coordinate[] | undefined, privateDrive =
     speakNow(nl ? "Gesproken begeleiding aan. Wacht op GPS." : "Voice on. Waiting for GPS.");
   }
   const changeSession = useCallback((id: string | null) => {
+    opened.current = false;
+    collapse();
     setSession(id);
     if (id) { setRun(n => n+1); setError(false); }
     setFix(null);
     setDirection(undefined);
     setEngine(undefined);
     if (!id && banner.current) window.speechSynthesis?.cancel();
-  },[]);
+  },[collapse]);
   useEffect(() => {
     if (!session) return;
     const abort = new AbortController();
@@ -65,13 +133,24 @@ export function useLiveNavigation(road: Coordinate[] | undefined, privateDrive =
     setEngine(undefined);
     setDirection(undefined);
     const path = privateDrive ? "me/preparation/hometown-sessions" : "practice-sessions";
-    void authFetch(`${API}/${path}/${encodeURIComponent(session)}/navigation?language=${nl ? "nl":"en"}`, {
+    const endpoint = `${API}/${path}/${encodeURIComponent(session)}`;
+    const language = nl ? "nl" : "en";
+    void authFetch(`${endpoint}/navigation?language=${language}`, {
       method: privateDrive ? "POST" : "GET", signal: abort.signal, cache: "no-store",
     }).then(async response => {
       if (!response.ok) throw Error();
       const plan: Guidance = await response.json();
       if (!road || !matchesRoad(plan,road,nl ? "nl":"en")) throw Error();
-      if (!abort.signal.aborted) setEngine(createNavigator(plan));
+      if (!abort.signal.aborted) setEngine(createNavigator(plan,async (sample,signal) => {
+        const [longitude,latitude] = sample.coordinate;
+        const response = await authFetch(`${endpoint}/rejoin?language=${language}`, {
+          method:"POST",signal,cache:"no-store",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({ longitude,latitude,accuracyM:sample.accuracy,heading:sample.heading ?? undefined,
+            recordedAt:new Date(sample.timestamp).toISOString() }),
+        });
+        if (!response.ok) throw Error("No return directions");
+        return response.json();
+      }));
     }).catch(() => { if (!abort.signal.aborted) setError(true); });
     return () => { abort.abort(); window.speechSynthesis?.cancel(); };
   },[session,run,nl,privateDrive,retry,road]);
@@ -102,21 +181,36 @@ export function useLiveNavigation(road: Coordinate[] | undefined, privateDrive =
   },[session,visible]);
 
   useEffect(() => {
+    if (!visible) engine?.cancel();
+    return () => engine?.cancel();
+  },[engine,visible]);
+
+  useEffect(() => {
     if (!engine || !fix || !visible || document.hidden) return;
     const { latitude, longitude, accuracy, heading, speed } = fix.coords;
-    const next = engine.update({coordinate:[longitude,latitude], timestamp:fix.timestamp, accuracy,
-      heading: heading !== null && Number.isFinite(heading) && (speed ?? 0) > 2 ? heading : null});
+    const synth = window.speechSynthesis;
+    const coachReady = instructor && voice && !voiceError && !synth?.speaking && !synth?.pending;
+    const next = engine.update({coordinate:[longitude,latitude], timestamp:fix.timestamp, accuracy, speed,
+      heading: heading !== null && Number.isFinite(heading) && (speed ?? 0) > 2 ? heading : null},Date.now(),coachReady);
     function display(d: Direction) {
       setDirection(d);
       if (voice && d.speech) speakNow(d.speech);
+      else if (coachReady && d.reminder && !document.hidden) {
+        const utterance = speak(d.reminder,nl,()=>setVoiceError(true),true);
+        if (utterance) {
+          activeTip.current=utterance;
+          utterance.onend=()=>{ if (activeTip.current===utterance) activeTip.current=null; };
+        }
+      }
     }
     display(next);
     if (next.state === "finish" || next.state === "weak") return;
     const timer = setTimeout(() => display(engine.weak()), Math.max(0,fix.timestamp + 8100 - Date.now()));
     return () => clearTimeout(timer);
-  },[engine,fix,visible,voice,speakNow]);
+  },[engine,fix,visible,voice,voiceError,instructor,nl,speakNow]);
 
   const changeVoice = () => {
+    activeTip.current=null;
     window.speechSynthesis?.cancel();
     const enable = !voice || voiceError;
     setVoice(enable);
@@ -125,16 +219,34 @@ export function useLiveNavigation(road: Coordinate[] | undefined, privateDrive =
   };
   const waiting = !engine ? (nl ? "Route controleren…" : "Checking directions…") : (nl ? "Wachten op GPS…" : "Waiting for GPS…");
   const unavailable = nl ? "Geen passende aanwijzingen. Controleer de route voor vertrek." : "Matching directions unavailable. Check your route before driving.";
-  const icon = direction?.state === "finish" ? "✓" : direction?.state !== "drive" ? "⌖" : direction.type === "arrive" ? "⚑" :
+  const icon = direction?.state === "finish" ? "✓" : direction?.state !== "drive" ? "⌖" : direction.type === "arrive" ? (direction.detour ? "↑" : "⚑") :
     /roundabout|rotary/.test(direction.type ?? "") ? "↺" : direction.modifier?.includes("left") ? "↰" : direction.modifier?.includes("right") ? "↱" : "↑";
   const distance = direction?.distance;
+  const instructorSetup = <label className="navigation-instructor-setting">
+    <input type="checkbox" checked={instructor} onChange={event=>changeInstructor(event.target.checked)} />
+    <span><strong>{nl ? "Gesproken coachtips" : "Voice instructor"}</strong>
+      <small>{nl ? "Korte tips onderweg, naast de routeaanwijzingen." : "Add short practice reminders between directions."}</small></span>
+  </label>;
+  const coachOn = instructor && voice && !voiceError;
   const panel = session && <div ref={banner} className="live-guidance" data-warning={error || ["off","weak"].includes(direction?.state ?? "")}>
     <div className="live-guidance-top">
-      <span>Mapbox · {nl ? "Live navigatie" : "Live navigation"}</span>
+      <span>{direction?.detour ? (nl ? "Terug naar de route" : "Rejoining route") : nl ? "Mapbox · Live navigatie" : "Mapbox · Live navigation"}</span>
       {error ? <button type="button" onClick={()=>setRetry(n=>n+1)}>{nl?"Opnieuw":"Retry"}</button> :
         <button type="button" aria-pressed={voice && !voiceError} onClick={changeVoice}>
           {voiceError ? (nl ? "Stem opnieuw proberen" : "Retry voice") : voice ? (nl ? "Stem aan" : "Voice on") : (nl ? "Stem uit" : "Voice off")}
         </button>}
+      {engine?.hasInstructor && <button type="button" className="instructor-toggle"
+        aria-pressed={coachOn} disabled={!voice || voiceError}
+        onClick={()=>changeInstructor(!instructor)}>
+        {nl ? (coachOn ? "Coach aan" : "Coach uit") : (coachOn ? "Coach on" : "Coach off")}
+      </button>}
+      <button type="button" className="guidance-expand" onClick={isFull ? collapse : expand} aria-expanded={isFull}
+        aria-label={isFull ? (nl?"Volledig scherm sluiten":"Exit full screen") : (nl?"Volledig scherm":"Full screen")}>
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d={isFull ? "M3 8h5V3m8 0v5h5M3 16h5v5m8 0v-5h5" : "M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"}/>
+        </svg>
+        <span>{isFull ? (nl?"Sluiten":"Exit") : (nl?"Volledig scherm":"Full screen")}</span>
+      </button>
     </div>
     <div className="live-guidance-turn" aria-live="off">
       <span aria-hidden="true">{icon}</span>
@@ -142,7 +254,24 @@ export function useLiveNavigation(road: Coordinate[] | undefined, privateDrive =
         <strong>{error ? unavailable : direction?.instruction ?? waiting}</strong></div>
     </div>
     {voiceError && <small role="status">{nl ? "Geen audio. Volg de visuele aanwijzingen." : "Audio unavailable. Visual guidance only."}</small>}
-    {direction?.state === "finish" && <a href={privateDrive ? "#private-end" : "#practice-end"}>{nl ? "Naar einde oefenrit" : "Go to end practice"} ↓</a>}
+    {direction?.state === "finish" && <a onClick={collapse} href={privateDrive ? "#private-end" : "#practice-end"}>{nl ? "Naar einde oefenrit" : "Go to end practice"} ↓</a>}
   </div>;
-  return { changeSession, prepareVoice, setFix, panel, bearing: direction?.bearing, active: Boolean(engine && session && visible && direction?.state === "drive") };
+  const seconds = direction?.remainingSec;
+  const metres = direction?.remainingM;
+  const arrival = seconds === undefined ? "—" : new Date(Date.now()+seconds*1000).toLocaleTimeString(nl?"nl-BE":"en-GB",{hour:"2-digit",minute:"2-digit",hour12:false});
+  function controls() {
+    collapse();
+    requestAnimationFrame(()=>document.getElementById(privateDrive?"private-end":"practice-end")?.scrollIntoView({block:"center"}));
+  }
+  const footer = session && <div className="navigation-stats">
+    <div><strong>{seconds === undefined ? "—" : Math.ceil(seconds/60)+" min"}</strong><span>{nl?"Resterende tijd":"Est. time left"}</span></div>
+    <div><strong>{metres === undefined ? "—" : metres < 1000 ? Math.round(metres)+" m" : (metres/1000).toFixed(1)+" km"}</strong><span>{nl?"Te gaan":"Distance left"}</span></div>
+    <div><strong>{arrival}</strong><span>{nl?"Aankomst":"Arrival"}</span></div>
+    {isFull && <button type="button" onClick={controls}>{nl?"Ritopties":"Drive controls"}</button>}
+  </div>;
+  const frameProps = {
+    ref:frameRef, tabIndex:-1, "data-expanded":isFull, role:isFull?"dialog":undefined, "aria-modal":isFull || undefined,
+    "aria-label":nl?"Routenavigatie":"Route navigation",
+  };
+  return { changeSession, prepareVoice, instructorSetup, setFix, panel, frameProps, footer, detour:direction?.detour, bearing: direction?.bearing, active: Boolean(engine && session && visible && direction?.state === "drive") };
 }

@@ -35,8 +35,9 @@ export function reportedObservations(sessionKey: string, drivenAt: Date | string
     if (!difficulties.length && !assessedGood.length) return [];
     return [{ sessionKey, drivenAt: driven, savedAt: saved, source: input.source === "self" ? "SELF_REPORTED" : "INSTRUCTOR_REPORTED", difficulties, assessedGood }];
   }
-  const self = preparationFocus("BEGINNER", input).items.filter(i => i.basis.includes("SELF_REPORTED")).map(i => i.code);
-  const instructor = input.instructorFeedback === true ? bounded(input.instructorCategories) : [];
+  const normalize=(codes:unknown)=>Array.isArray(codes)?codes.map(c=>c==="distance"?"space":c==="manoeuvres"?"parking":c):[];
+  const self = preparationFocus("BEGINNER", {...input,difficultyCategories:normalize(input.difficultyCategories)}).items.filter(i => i.basis.includes("SELF_REPORTED")).map(i => i.code);
+  const instructor = input.instructorFeedback === true ? bounded(normalize(input.instructorCategories)) : [];
   return [
     ...(self.length ? [{ sessionKey, drivenAt: driven, savedAt: saved, source: "SELF_REPORTED" as const, difficulties: bounded(self), assessedGood: [] }] : []),
     ...(instructor.length ? [{ sessionKey, drivenAt: driven, savedAt: saved, source: "INSTRUCTOR_REPORTED" as const, difficulties: instructor, assessedGood: [] }] : []),

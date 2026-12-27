@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { randomUUID } from "node:crypto";
 import { PrismaService } from "../prisma.service";
 import { CreatePracticeSessionDto, CreateReflectionDto, UpdatePracticeSessionDto, SaveDriveReviewDto } from "./dto/learning.dto";
+import { rejoinDrive, type RejoinDto } from "./rejoin";
 import { CreateTrackPointDto } from "./dto/track.dto";
 import { DrivingRouteService } from "../routes/driving-route.service";
 import { publishedDrivingResult } from "../routes/published-driving-result";
@@ -10,8 +11,11 @@ import { sameRoad, type NavigationLanguage } from "../routes/navigation-instruct
 import { snapshotDistance, trackProgress, type PracticeSnapshot } from "./practice-progress";
 import type { Prisma } from "@prisma/client";
 import { BillingService } from "../billing/billing.service";
+import { feedbackSummary } from "./smart-report";
 import { buildDriveReport, gpsObservation, reviewItems } from "./drive-report";
 import { PersonalizedPracticeService } from "./personalized-practice.service";
+import { instructorPlan } from "./voice-instructor";
+import { preparationFocus } from "./preparation-policy";
 import { coverageFingerprint } from "./personalization-policy";
 import { appendPoint, pointAnswers, type PointReflectionDto } from "./point-reflections";
 import { durationIssues, geometryIssues } from "../routes/route-quality";
@@ -27,18 +31,22 @@ export class LearningService {
   }
 
   async dashboard(userId: string) {
-    const [userRows, favoriteRows, sessionRows, subscription] = await Promise.all([
-      this.query('SELECT "id", "email", "displayName", "role", "createdAt" FROM "User" WHERE "id" = $1', userId),
-      this.query('SELECT f."id", f."createdAt", r."id" AS "routeId", r."slug", r."name", r."durationMin", c."slug" AS "centreSlug", c."name" AS "centreName", c."city", COUNT(rp."id")::int AS "pointCount" FROM "Favorite" f JOIN "Route" r ON r."id" = f."routeId" JOIN "ExamCentre" c ON c."id" = r."centreId" LEFT JOIN "RoutePoint" rp ON rp."routeId" = r."id" WHERE f."userId" = $1 GROUP BY f."id", r."id", c."id" ORDER BY f."createdAt" DESC LIMIT 6', userId),
-      this.query('SELECT ps."id", ps."routeId", ps."startedAt", ps."completedAt", ps."completionKind", ps."durationSec", ps."completionPct", ps."notes", r."slug", r."name", c."name" AS "centreName", sr."speedCompliance", sr."rightOfWayConfidence", sr."roundaboutConfidence", sr."laneChangeConfidence", sr."observedSpeedKph", sr."speedLimitKph", sr."flaggedSpeeding", sr."missedRightOfWay", sr."overallFeeling", sr."difficultyCategories", sr."difficultyDetails", sr."instructorFeedback", sr."instructorCategories", sr."instructorNotes" FROM "PracticeSession" ps JOIN "Route" r ON r."id" = ps."routeId" JOIN "ExamCentre" c ON c."id" = r."centreId" LEFT JOIN "SelfReflection" sr ON sr."sessionId" = ps."id" WHERE ps."userId" = $1 ORDER BY ps."createdAt" DESC LIMIT 8', userId),
+    const [userRows, favoriteRows, sessionRows, subscription, [stats]] = await Promise.all([
+      this.query('SELECT "id", "email", "displayName", "role", "createdAt", "examDate" FROM "User" WHERE "id" = $1', userId),
+      this.query('SELECT f."id", f."createdAt", r."id" AS "routeId", r."slug", r."name", r."durationMin", c."slug" AS "centreSlug", c."name" AS "centreName", c."city", COUNT(rp."id")::int AS "pointCount" FROM "Favorite" f JOIN "Route" r ON r."id" = f."routeId" JOIN "ExamCentre" c ON c."id" = r."centreId" LEFT JOIN "RoutePoint" rp ON rp."routeId" = r."id" WHERE f."userId" = $1 GROUP BY f."id", r."id", c."id" ORDER BY f."createdAt" DESC', userId),
+      this.query('SELECT ps."id", ps."routeId", ps."startedAt", ps."completedAt", ps."completionKind", ps."durationSec", ps."completionPct", ps."notes", r."slug", r."name", c."name" AS "centreName", sr."speedCompliance", sr."rightOfWayConfidence", sr."roundaboutConfidence", sr."laneChangeConfidence", sr."observedSpeedKph", sr."speedLimitKph", sr."flaggedSpeeding", sr."missedRightOfWay", sr."overallFeeling", sr."difficultyCategories", sr."difficultyDetails", sr."instructorFeedback", sr."instructorCategories", sr."instructorNotes" FROM "PracticeSession" ps JOIN "Route" r ON r."id" = ps."routeId" JOIN "ExamCentre" c ON c."id" = r."centreId" LEFT JOIN "SelfReflection" sr ON sr."sessionId" = ps."id" AND sr."userId" = ps."userId" WHERE ps."userId" = $1 ORDER BY ps."createdAt" DESC LIMIT 8', userId),
       this.billing.subscription(userId),
+      this.query(`SELECT (SELECT COUNT(*)::int FROM "Favorite" WHERE "userId"=$1) AS "favoriteCount",
+        COUNT(*)::int AS "sessionCount",
+        COUNT(*) FILTER (WHERE "completionKind"='COMPLETED' AND "completedAt" IS NOT NULL)::int AS "completedSessions",
+        COALESCE(ROUND(AVG("completionPct")),0)::int AS "averageProgress"
+        FROM (SELECT "completionKind","completedAt","completionPct" FROM "PracticeSession" WHERE "userId"=$1
+          UNION ALL SELECT "completionKind","completedAt","completionPct" FROM "HometownSession" WHERE "userId"=$1) drives`, userId),
     ]);
     if (!userRows[0]) throw new NotFoundException("User not found");
     const sessions = sessionRows.map((row) => this.sessionShape(row));
-    const completed = sessions.filter((session) => session.completionKind === "COMPLETED").length;
-    const averageProgress = sessions.length ? Math.round(sessions.reduce((sum, session) => sum + session.completionPct, 0) / sessions.length) : 0;
     const reflection = sessionRows.find((row) => row.speedCompliance !== null || row.rightOfWayConfidence !== null || row.roundaboutConfidence !== null || row.laneChangeConfidence !== null || row.observedSpeedKph !== null || row.speedLimitKph !== null || row.flaggedSpeeding || row.missedRightOfWay);
-    return { user: userRows[0], subscription, stats: { favoriteCount: favoriteRows.length, sessionCount: sessions.length, completedSessions: completed, averageProgress }, favorites: favoriteRows, sessions, recommendations: this.recommendations(reflection) };
+    return { user: userRows[0], subscription, stats, favorites: favoriteRows, sessions, recommendations: this.recommendations(reflection) };
   }
 
   async listFavorites(userId: string) {
@@ -93,7 +101,7 @@ export class LearningService {
   async driveReport(userId: string, id: string) {
     const session = await this.prisma.practiceSession.findFirst({ where: { id, userId }, include: {
       route: { select: { name: true, slug: true, centre: {select: {slug:true}} } },
-      reflection: { select: { userId: true } }
+      reflection: { select: { userId:true,overallFeeling:true,difficultyCategories:true,instructorFeedback:true,instructorCategories:true,instructorNotes:true } }
     } });
     if (!session) throw new NotFoundException("Practice session not found");
     const samples = await this.prisma.practiceTrackPoint.findMany({ where: { sessionId: id }, orderBy: { recordedAt: "asc" }, take: 20001 });
@@ -104,6 +112,7 @@ export class LearningService {
     const report = buildDriveReport(session, samples.slice(0, 20000));
     // A historical practice report is not a back door to an expired paid route.
     return { id, route: session.route, ...report, completed: session.completionKind === "COMPLETED" && !!session.completedAt,
+      feedback:feedbackSummary(session.reflection?.userId===userId?session.reflection:null,report.review),
       reflected: session.reflection?.userId === userId, geometry: routeVisible ? report.geometry : [], routeVisible, truncated };
   }
 
@@ -111,7 +120,9 @@ export class LearningService {
     if (!dto.ratings || Object.keys(dto.ratings).length > reviewItems.length || Object.entries(dto.ratings).some(([key, value]) => !reviewItems.includes(key as typeof reviewItems[number]) || !["good", "practice", "not_assessed"].includes(value))) throw new BadRequestException("Invalid checklist ratings");
     return this.prisma.$transaction(async tx => {
       await tx.$queryRawUnsafe('SELECT "id" FROM "PracticeSession" WHERE "id" = $1 AND "userId" = $2 FOR UPDATE', id, userId);
-      const session = await tx.practiceSession.findFirst({ where: { id, userId } });
+      const session = await tx.practiceSession.findFirst({ where: { id, userId },include:{
+        reflection:{select:{userId:true,overallFeeling:true,difficultyCategories:true,instructorFeedback:true,instructorCategories:true,instructorNotes:true}}
+      } });
       if (!session) throw new NotFoundException("Practice session not found");
       if (!session.completedAt) throw new BadRequestException("End practice before completing your review while safely parked");
       if (!session.routeSnapshot) throw new BadRequestException("Legacy session has no route snapshot");
@@ -119,7 +130,7 @@ export class LearningService {
       // Additive session metadata; preserve the immutable route geometry and unrelated reflection.
       await tx.practiceSession.update({ where: { id }, data: { routeSnapshot: { ...snapshot, coachingReview: { source: dto.source, ratings: { ...dto.ratings }, notes: dto.notes, savedAt: new Date().toISOString() } } } });
       await tx.auditLog.create({ data: { userId, action: "DRIVE_REVIEW_SAVED", entity: "PracticeSession", entityId: id, metadata: { source: dto.source } } });
-      return { success: true };
+      return { success:true,feedback:feedbackSummary(session.reflection?.userId===userId?session.reflection:null,dto) };
     });
   }
 
@@ -198,14 +209,36 @@ export class LearningService {
     const session = await this.prisma.practiceSession.findFirst({ where: { id, userId, completedAt: null } });
     if (!session?.routeSnapshot) throw new NotFoundException("Active practice session required");
     const access = await this.routeAccess.requireAccess(userId, session.routeId);
-    const points = await this.prisma.routePoint.findMany({ where: { routeId: session.routeId }, orderBy: { sequence: "asc" } });
-    const snapshot = session.routeSnapshot as unknown as PracticeSnapshot;
+    const points = await this.prisma.routePoint.findMany({
+      where: { routeId: session.routeId }, orderBy: { sequence: "asc" },
+      include: { features: { where: { verified:true }, select: { featureCode:true, verified:true } } }
+    });
+    const snapshot = session.routeSnapshot as unknown as PracticeSnapshot & {routeFingerprint?:string};
     const driving = publishedDrivingResult(await this.driving.evaluate(points, 50, language), access.route);
     if (access.expiresAt && access.expiresAt <= new Date()) throw new ForbiddenException("Route access expired");
     if (!driving.valid || !driving.navigation || !sameRoad(snapshot.geometry, driving.coordinates)) {
       throw new ConflictException("No matching directions for this saved drive");
     }
-    return { navigation: driving.navigation, geometry: snapshot.geometry, progressM: session.progressM };
+    const plan = { navigation: driving.navigation, geometry: snapshot.geometry, progressM: session.progressM, durationSec: driving.durationSec };
+    if (!access.premium) return plan;
+    const recent = await this.prisma.selfReflection.findFirst({
+      where:{userId, session:{completedAt:{not:null},route:{centreId:access.route.centreId}}},
+      orderBy:[{updatedAt:"desc"},{id:"desc"}],
+      select:{difficultyCategories:true,instructorFeedback:true,instructorCategories:true,flaggedSpeeding:true,missedRightOfWay:true,
+        speedCompliance:true,rightOfWayConfidence:true,roundaboutConfidence:true,laneChangeConfidence:true}
+    });
+    const focus = preparationFocus("BEGINNER",recent).items.map(item=>item.code);
+    const current = snapshot.routeFingerprint === coverageFingerprint({...access.route,points});
+    const reviewed = access.route.verificationStatus==="VERIFIED" && !!access.route.verifiedAt && !!access.route.reviewedBy;
+    return {...plan, instructor: instructorPlan(driving.navigation,snapshot.geometry,focus,current?points:[],reviewed)};
+  }
+
+  async rejoin(userId: string, id: string, fix: RejoinDto, language: NavigationLanguage) {
+    const session = await this.prisma.practiceSession.findFirst({where:{id,userId,completedAt:null}});
+    if (!session?.routeSnapshot || !this.personalized) throw new NotFoundException("Active practice required");
+    await this.routeAccess.requireAccess(userId,session.routeId);
+    return rejoinDrive(session.routeSnapshot as unknown as PracticeSnapshot,session.progressM,session.visitedPoints,
+      fix,language,()=>this.personalized!.reserveRejoin(userId));
   }
 
   async startSession(userId: string, dto: CreatePracticeSessionDto) {

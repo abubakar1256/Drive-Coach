@@ -10,12 +10,16 @@ import { hometownPlace } from "./belgian-places";
 import { HometownGenerationDto, HometownReflectionDto, PrivateSessionDto } from "./dto/personalization.dto";
 import { type PreparationLevel } from "./preparation-policy";
 import { sameRoad, type NavigationLanguage } from "../routes/navigation-instructions";
+import { createHash } from "node:crypto";
+import { instructorPlan } from "./voice-instructor";
+import { rejoinDrive, type RejoinDto } from "./rejoin";
+import { recordObservation, finishStats, privateReport } from "./smart-report";
 import { trackProgress } from "./practice-progress";
 import { CreateTrackPointDto } from "./dto/track.dto";
 import { plainToInstance } from "class-transformer";
 import { validateSync } from "class-validator";
 import type { Prisma } from "@prisma/client";
-import { fixedRoutes, checkedPoolForDrive, type ExtraDrive } from "./route-e-policy";
+import { featureMatch, fixedRoutes, checkedPoolForDrive, type ExtraDrive } from "./route-e-policy";
 
 const MAX_REQUESTS = 8;
 const COOLDOWN_MS = 5 * 60_000;
@@ -101,6 +105,21 @@ export class PersonalizedPracticeService {
       await tx.preparationRoutingBudget.update({where:{bucket},data:{reserved:{increment:count}}});
     }
   }
+  async reserveRejoin(userId: string) {
+    if (!this.routingConfigured()) throw new ServiceUnavailableException("Routing allowance not configured");
+    // Share the approved Directions budget with generation. One cooldown
+    // per driver across sessions and API replicas. No GPS data in the key.
+    const bucket = "rejoin:"+createHash("sha256").update(userId).digest("hex");
+    await this.prisma.$transaction(async tx => {
+      await tx.$queryRawUnsafe('SELECT "id" FROM "User" WHERE "id"=$1 FOR UPDATE',userId);
+      const now = new Date(), seconds = Math.floor(now.getTime()/1000);
+      const last = await tx.preparationRoutingBudget.findUnique({where:{bucket}});
+      if (last && seconds-last.reserved < 45) throw new HttpException("Rejoin already requested",429);
+      await this.reserveRequests(tx,now,1);
+      await tx.preparationRoutingBudget.upsert({where:{bucket},create:{bucket,reserved:seconds},update:{reserved:seconds}});
+    });
+  }
+
   async reserveRouting(userId:string, requestKey:string) {
     if(!this.routingConfigured())throw new ServiceUnavailableException("Private routing is not enabled within an approved provider allowance. No requests were made.");
     await this.prisma.$transaction(async tx=>{
@@ -151,7 +170,8 @@ export class PersonalizedPracticeService {
     }catch(e){await this.prisma.preparationGeneration.updateMany({where:{userId,requestKey:dto.requestKey,state:"PENDING"},data:{state:"FAILED"}});throw e;}
   }
   async list(userId: string) {
-    const rows=await this.prisma.hometownRoute.findMany({where:{userId},orderBy:{createdAt:"desc"},take:20,select:{id:true,placeName:true,createdAt:true,expiresAt:true,level:true}});
+    const rows=await this.prisma.hometownRoute.findMany({where:{userId},orderBy:{createdAt:"desc"},take:20,select:{id:true,placeName:true,createdAt:true,expiresAt:true,level:true,
+      sessions:{where:{userId,completedAt:{not:null}},orderBy:{startedAt:"desc"},take:10,select:{id:true,startedAt:true}}}});
     return {ownerId:userId,routes:rows};
   }
   async getRoute(userId: string,id: string) {
@@ -169,7 +189,7 @@ export class PersonalizedPracticeService {
         snapshot:{...visible,passages:practiceSource ? [] : passages.map(({sequence,junction,longitude,latitude})=>({
           sequence,junction,pointIndex:visible.points.findIndex(([x,y])=>x===longitude && y===latitude)
         }))},focusCodes:row.focusCodes,
-        matchedFocus:row.focusCodes.filter(c=>snapshot.observedFeatures.includes(c)),unknownFocus:row.focusCodes.filter(c=>!snapshot.observedFeatures.includes(c)),sessions,
+        matchedFocus:row.focusCodes.filter(c=>featureMatch(c,snapshot.observedFeatures)),unknownFocus:row.focusCodes.filter(c=>!featureMatch(c,snapshot.observedFeatures)),sessions,
         label:practiceSource ? "Route E · Personalized road practice" : "Route E · Personal practice with reviewed passage points",
         evidence:practiceSource ? "Based on published practice routes. The meeting point may differ from the exam entrance." : "Mapbox reports manoeuvres. These points are not a guaranteed exam itinerary or places to stop.",attribution:"Road routing © Mapbox."};
     }
@@ -188,7 +208,9 @@ export class PersonalizedPracticeService {
     return this.prisma.$transaction(async tx=>{
       await tx.$queryRawUnsafe('SELECT "id" FROM "User" WHERE "id"=$1 FOR UPDATE',userId);
       const active=await tx.hometownSession.findFirst({where:{userId,routeId:id,completedAt:null}});
-      return active??tx.hometownSession.create({data:{userId,routeId:id}});
+      const session=active??await tx.hometownSession.create({data:{userId,routeId:id}});
+      const {reportStats,...visible}=session;
+      return visible;
     });
   }
   async navigation(userId: string, id: string, language: NavigationLanguage) {
@@ -211,7 +233,15 @@ export class PersonalizedPracticeService {
       }
       navigation = result.navigation;
     }
-    return { navigation, geometry: snap.geometry, progressM: session.progressM };
+    return { navigation, geometry: snap.geometry, progressM: session.progressM, durationSec: snap.durationSec,
+      instructor:instructorPlan(navigation,snap.geometry,route.focusCodes) };
+  }
+
+  async rejoin(userId: string, id: string, fix: RejoinDto, language: NavigationLanguage) {
+    const session = await this.prisma.hometownSession.findFirst({where:{id,userId,completedAt:null}});
+    if (!session) throw new NotFoundException("Active private practice required");
+    const { snapshot } = await this.getRoute(userId,session.routeId);
+    return rejoinDrive(snapshot,session.progressM,session.visitedPoints,fix,language,()=>this.reserveRejoin(userId));
   }
   async track(userId:string,id:string,data:CreateTrackPointDto) {
     const dto=input(CreateTrackPointDto,data);
@@ -225,12 +255,21 @@ export class PersonalizedPracticeService {
       if(current.completedAt)throw new BadRequestException("Private practice has ended");
       const now=new Date(),age=dto.recordedAt?now.getTime()-Date.parse(dto.recordedAt):0;
       if(age>60000||age< -15000)return {accepted:false,reason:"STALE_GPS"};
-      if(current.lastSampleAt&&now.getTime()-current.lastSampleAt.getTime()<1000)return {accepted:false,reason:"GPS_THROTTLED"};
+      // Throttle all observations, but keep progress relative to the last accepted fix.
+      const lastObservation=(current.reportStats as {lastObservedAt?:number}|null)?.lastObservedAt??current.lastSampleAt?.getTime();
+      if(lastObservation && now.getTime()-lastObservation<1000)return {accepted:false,reason:"GPS_THROTTLED"};
       const snapshot=session.route.snapshot as unknown as PrivateSnapshot | ExtraDrive;
       const result=trackProgress(snapshot,current.progressM,current.visitedPoints,[dto.longitude,dto.latitude],dto.accuracyM,current.lastSampleAt?(now.getTime()-current.lastSampleAt.getTime())/1000:1);
-      if(!result.accepted)return result;
+      const stats=recordObservation(snapshot,current.reportStats,{
+        longitude:dto.longitude,latitude:dto.latitude,accuracyM:dto.accuracyM??null,recordedAt:now.getTime()
+      });
+      if(!result.accepted) {
+        // Count time away from the road without crediting route progress.
+        await tx.hometownSession.update({where:{id},data:{reportStats:asJson(stats)}});
+        return result;
+      }
       const completionPct=Math.max(current.completionPct,Math.min(99,Math.floor(result.progressM/snapshot.distanceM*100)));
-      await tx.hometownSession.update({where:{id},data:{progressM:result.progressM,visitedPoints:result.visited,completionPct,lastSampleAt:now}});
+      await tx.hometownSession.update({where:{id},data:{progressM:result.progressM,visitedPoints:result.visited,completionPct,lastSampleAt:now,reportStats:asJson(stats)}});
       return {accepted:true,completionPct,visitedPoints:result.visited};
     });
   }
@@ -238,18 +277,36 @@ export class PersonalizedPracticeService {
     const dto=input(PrivateSessionDto,data);if(dto.ownerId!==userId)throw new ConflictException("Account changed");
     return this.prisma.$transaction(async tx=>{
       await tx.$queryRawUnsafe('SELECT "id" FROM "HometownSession" WHERE "id"=$1 AND "userId"=$2 FOR UPDATE',id,userId);
-      const s=await tx.hometownSession.findFirst({where:{id,userId},include:{route:true}});if(!s)throw new NotFoundException("Private session not found");if(s.completedAt){const {route,...ended}=s;return ended;}
+      const s=await tx.hometownSession.findFirst({where:{id,userId},include:{route:true}});if(!s)throw new NotFoundException("Private session not found");if(s.completedAt){const {route,reportStats,...ended}=s;return ended;}
       const snap=s.route.snapshot as unknown as PrivateSnapshot | ExtraDrive,finished=s.visitedPoints>=snap.points.length&&s.progressM>=snap.distanceM*.95;
-      const ended=await tx.hometownSession.update({where:{id},data:{completedAt:new Date(),completionPct:finished?100:s.completionPct,completionKind:finished?"COMPLETED":"ENDED"}});
+      const stats=finishStats(s.reportStats);
+      const {reportStats,...ended}=await tx.hometownSession.update({where:{id},data:{
+        completedAt:new Date(),completionPct:finished?100:s.completionPct,completionKind:finished?"COMPLETED":"ENDED",
+        ...(stats?{reportStats:asJson(stats)}:{})
+      }});
       // Never return the included route snapshot from this history/end endpoint.
       return ended;
     });
   }
+  async report(userId:string,id:string) {
+    const session=await this.prisma.hometownSession.findFirst({
+      where:{id,userId,completedAt:{not:null}},
+      select:{id:true,startedAt:true,completedAt:true,completionPct:true,completionKind:true,reflection:true,reportStats:true}
+    });
+    if(!session?.completedAt)throw new NotFoundException("Ended private session not found");
+    return privateReport({...session,completedAt:session.completedAt});
+  }
   async reflect(userId:string,id:string,data:HometownReflectionDto) {
     const dto=input(HometownReflectionDto,data);if(dto.ownerId!==userId)throw new ConflictException("Account changed");
     const s=await this.prisma.hometownSession.findFirst({where:{id,userId,completedAt:{not:null}}});if(!s)throw new NotFoundException("Ended private session not found");
+    const improvedCategories=dto.improvedCategories??[];
+    if(improvedCategories.length && (s.completionKind!=="COMPLETED" ||
+      improvedCategories.some(code=>dto.difficultyCategories.includes(code)||dto.instructorCategories.includes(code)))) {
+      throw new BadRequestException("Select improvements only for a completed drive and separate them from difficulties.");
+    }
     const reflectedAt=new Date();
-    await this.prisma.hometownSession.update({where:{id},data:{reflectedAt,reflection:asJson({difficultyCategories:dto.difficultyCategories,instructorCategories:dto.instructorCategories,instructorFeedback:dto.instructorCategories.length>0,savedAt:reflectedAt.toISOString()})}});
+    await this.prisma.hometownSession.update({where:{id},data:{reflectedAt,reflection:asJson({improvedCategories,difficultyCategories:dto.difficultyCategories,instructorCategories:dto.instructorCategories,instructorFeedback:dto.instructorCategories.length>0 || !!dto.instructorNotes?.trim(),
+      overallFeeling:dto.overallFeeling??null,instructorNotes:dto.instructorNotes?.trim()||null,savedAt:reflectedAt.toISOString()})}});
     return {saved:true};
   }
 }

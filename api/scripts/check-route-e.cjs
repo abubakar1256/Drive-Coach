@@ -1,6 +1,6 @@
 // Run against a disposable, migrated local PostgreSQL database only.
 require("reflect-metadata");
-const { PrismaClient }=require("@prisma/client");
+const { PrismaClient }=require(process.env.ROUTE_E_TEST_CLIENT||"@prisma/client");
 const { randomUUID }=require("node:crypto");
 const assert=require("node:assert/strict");
 const { RouteEService }=require("../dist/src/learning/route-e.service");
@@ -59,14 +59,8 @@ async function main(){
     const status=await get();
     assert.equal(status.complete,false);assert.equal(status.pointCount,32);
     const review={ownerId:userId,series:status.series,parked:true,focus:["roundabouts"]};
-    await assert.rejects(service.reflect(userId,slug,review),/Complete all four/);
-    const answer=(number,skills=[])=>({number,skills,parked:true,rating:skills.length?"practice":"good"});
-    const submit=(i,n,skills)=>learning.reviewPoints(userId,sessions[i].id,answer(n,skills));
+    await assert.rejects(service.reflect(userId,slug,review),/Complete all fixed/);
     await assert.rejects(learning.reviewPoints("other",sessions[0].id),/not found/);
-    await assert.rejects(submit(0,2),/order/);
-    await assert.rejects(learning.reviewPoints(userId,sessions[0].id,{...answer(1),parked:false}),/parked/);
-    await submit(3,1);
-    await assert.rejects(submit(3,2),/order/);
     await db.practiceSession.update({where:{id:sessions[3].id},data:{completionKind:"COMPLETED",visitedPoints:25}});
     const ready=await get();assert.ok(ready.complete);assert.deepEqual(ready.steps[0].skills,["roundabouts","space"]);
     assert.doesNotMatch(JSON.stringify(ready),/longitude|latitude|geometry/);
@@ -74,23 +68,19 @@ async function main(){
     const request={ownerId:userId,series:ready.series,parked:true,consent:true,requestKey:randomUUID()};
     const make=()=>service.generate(userId,slug,request);
     await assert.rejects(make(),/self-reflection/);assert.equal(calls,0);
-    await assert.rejects(service.reflect(userId,slug,review),/every numbered/);
-    const earlier=await db.practiceSession.create({data:{userId,routeId:sessions[0].routeId,
-      completedAt:new Date(Date.now()-60000),completionKind:"COMPLETED",completionPct:100,visitedPoints:25,routeSnapshot:sessions[0].routeSnapshot}});
-    assert.equal((await get()).steps[0].sessionId,earlier.id);
-    await Promise.all([submit(0,1,["roundabouts"]),submit(0,1,["roundabouts"])]);
-    assert.equal((await learning.reviewPoints(userId,sessions[0].id)).next.number,2);
-    for(let i=0;i<4;i++) for(let n=(i===0||i===3)?2:1;n<=(i===3?24:25);n++) {
-      const response=await submit(i,n,n===3?["roundabouts"]:[]);
-      assert.equal(response.answers.length,n);
-      assert.equal(response.next?.number,n<25?n+1:undefined);
-    }
+    await assert.rejects(service.reflect(userId,slug,review),/self-reflection/);
+    await db.selfReflection.createMany({data:sessions.slice(1,3).map(s=>({
+      userId,sessionId:s.id,difficultyCategories:["roundabouts"]
+    }))});
     const pending=await get();
-    assert.equal(pending.steps[0].sessionId,sessions[0].id);
-    assert.equal(pending.reviewed,false);assert.equal(pending.steps.reduce((n,s)=>n+s.answered,0),99);
+    assert.equal(pending.steps.filter(s=>s.reflected).length,3);
     await assert.rejects(make(),/self-reflection/);assert.equal(calls,0);
-    await submit(3,25);
+    await db.selfReflection.create({data:{userId,sessionId:sessions[3].id,difficultyCategories:[],
+      instructorFeedback:true,instructorCategories:["roundabouts"],instructorNotes:"private-test-note"}});
     const all=await get();assert.equal(all.reviewed,true);assert.equal(all.focus[0],"roundabouts");
+    assert.equal(all.progress.skills[0].baseline,4);
+    assert.equal(all.progress.skills[0].supported,1);
+    assert.doesNotMatch(JSON.stringify(all),/private-test-note/);
     const r=await make();assert.equal(calls,2);assert.equal(r.snapshot.source,"PRIVATE_ROUTE_E");
     assert.deepEqual(r.snapshot.points[0],r.snapshot.points.at(-1));assert.deepEqual(r.matchedFocus,["roundabouts"]);
     assert.deepEqual(r.snapshot.points,r.snapshot.geometry);
@@ -107,6 +97,20 @@ async function main(){
     const end=await privateRoutes.end(userId,session.id,parked);assert.equal(end.completionKind,"ENDED");
     await privateRoutes.reflect(userId,end.id,{...parked,difficultyCategories:["priority"],instructorCategories:[]});
     assert.ok((await get()).focus.includes("priority"));
+    const better={...parked,difficultyCategories:[],instructorCategories:[],improvedCategories:["roundabouts"]};
+    await assert.rejects(privateRoutes.reflect(userId,end.id,better),/completed drive/);
+    for(let i=0;i<2;i++) {
+      const complete=await db.hometownSession.create({data:{userId,routeId:r.id,completionKind:"COMPLETED",
+        completedAt:new Date(),completionPct:100}});
+      await assert.rejects(privateRoutes.reflect(userId,complete.id,{...better,difficultyCategories:["roundabouts"]}),/separate/);
+      await privateRoutes.reflect(userId,complete.id,better);
+      assert.equal((await get()).focus.includes("roundabouts"),i===0);
+    }
+    const improved=await get();
+    assert.equal(improved.progress.history.length,3);
+    assert.equal(improved.progress.skills.find(s=>s.code==="roundabouts").improved,true);
+    assert.deepEqual((await service.reflect(userId,slug,review)).focus,review.focus);
+    assert.equal((await service.reflect(userId,slug,{...review,automatic:true})).automatic,true);
     const age=()=>db.preparationGeneration.updateMany({where:{userId},data:{createdAt:new Date(Date.now()-600000)}});
     await db.plan.update({where:{id:userId},data:{tier:"Premium"}});
     await db.subscription.update({where:{id:grant.id},data:{centreId:null}});
@@ -124,7 +128,7 @@ async function main(){
     await db.subscription.update({where:{id:grant.id},data:{status:"EXPIRED"}});
     await assert.rejects(learning.reviewPoints(userId,sessions[0].id),/trial/);
     await assert.rejects(privateRoutes.getRoute(userId,r.id),/active Basic/);
-    console.log("PASS: 100 ordered point reflections across A-D, 99/100 locked, 100/100 ready, retries, route generation, feedback, failed reroll, source and plan revocation.");
+    console.log("PASS: A-D reflections, explicit improvements, manual and automatic goals, retries, route generation, feedback, failed reroll, source and plan revocation.");
   }finally{
     await db.user.delete({where:{id:userId}});
     await db.plan.deleteMany({where:{id:userId}});

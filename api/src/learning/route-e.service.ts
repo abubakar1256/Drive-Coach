@@ -10,8 +10,9 @@ import { coordinate, orderedCoverageIssues } from "../routes/foundation-quality"
 import { PersonalizedPracticeService } from "./personalized-practice.service";
 import { checkedPrivateSnapshot, coverageFingerprint } from "./personalization-policy";
 import { RouteEGenerationDto, SeriesReflectionDto } from "./dto/personalization.dto";
+import { routeEProgress } from "./route-e-progress";
 import { reportedObservations } from "./reflection-trends";
-import { candidates, checkedPoolForDrive, digest, matchScore, pathHash, fixedRoutes, routeEPool, selectionKey, validFocus, type ExtraDrive } from "./route-e-policy";
+import { roadSamples, similarRoad, featureMatch, candidates, checkedPoolForDrive, digest, matchScore, pathHash, fixedRoutes, routeEPool, selectionKey, validFocus, type ExtraDrive } from "./route-e-policy";
 
 function validate<T extends SeriesReflectionDto|RouteEGenerationDto>(type:new()=>T,userId:string,body:T) {
   const dto=plainToInstance(type,body);
@@ -43,18 +44,24 @@ export class RouteEService {
       });
       const session=await find(true)??await find(false);
       const snap=session?.routeSnapshot as Record<string,any>|null;
-      const skills=new Set<string>();
+      const skills=new Set<string>(), instructor=new Set<string>();
+      function collect(rows:ReturnType<typeof reportedObservations>) {
+        for(const row of rows) for(const code of row.difficulties) {
+          skills.add(code);
+          if(row.source==="INSTRUCTOR_REPORTED") instructor.add(code);
+        }
+      }
       if(session?.completedAt) {
         const reflection=session.reflection;
         if(reflection && reflection.userId===userId){
           const normalize=(items:string[])=>items.map(k=>k==="distance"?"space":k==="manoeuvres"?"parking":k);
           const data={...reflection,difficultyCategories:normalize(reflection.difficultyCategories),instructorCategories:normalize(reflection.instructorCategories)};
-          for(const o of reportedObservations(session.id,session.startedAt,reflection.updatedAt,data)) o.difficulties.forEach(k=>skills.add(k));
+          collect(reportedObservations(session.id,session.startedAt,reflection.updatedAt,data));
         }
-        if(snap?.coachingReview) for(const o of reportedObservations(session.id,session.startedAt,snap.coachingReview.savedAt,snap.coachingReview,true)) o.difficulties.forEach(k=>skills.add(k));
+        if(snap?.coachingReview) collect(reportedObservations(session.id,session.startedAt,snap.coachingReview.savedAt,snap.coachingReview,true));
       }
       const reflected=!!session?.completedAt && session.reflection?.userId===userId;
-      return {session,snap,fingerprint,summary:{letter:"ABCD"[i],slug:route.slug,done:!!session?.completedAt,
+      return {session,snap,fingerprint,instructor:[...instructor],summary:{letter:"ABCD"[i],slug:route.slug,done:!!session?.completedAt,
         sessionId:session?.id??null,reflected,skills:[...skills]}};
     }));
     const complete=steps.length>0 && steps.every(s=>s.summary.done);
@@ -65,22 +72,24 @@ export class RouteEService {
     const override=last?.snap?.seriesReflection;
     const review=reviewed && override?.series===series && Date.parse(override.savedAt)>=lastAnswer ? override : null;
     const pool=routeEPool(centre);
-    const saved=complete ? await db.hometownRoute.findMany({where:{userId,sourceCentreId:centre.id,placeId:privateKey(centre.id)},orderBy:{createdAt:"desc"},take:12,select:{id:true,expiresAt:true,snapshot:true}}) : [];
+    const saved=complete ? await db.hometownRoute.findMany({where:{userId,sourceCentreId:centre.id,placeId:privateKey(centre.id)},orderBy:[{createdAt:"desc"},{id:"desc"}],take:12,select:{id:true,expiresAt:true,snapshot:true}}) : [];
     const history=saved.map(row=>row.snapshot as unknown as ExtraDrive).filter(s=>s.source==="PRIVATE_ROUTE_E");
     const latest=reviewed ? saved.find(r=>r.expiresAt>new Date() && (r.snapshot as unknown as ExtraDrive).series===series && checkedPoolForDrive(centre,r.snapshot as unknown as ExtraDrive)) : undefined;
-    const feedback=complete ? await db.hometownSession.findFirst({where:{userId,completedAt:{not:null},reflectedAt:{not:null},route:{placeId:privateKey(centre.id),sourceCentreId:centre.id,snapshot:{path:["series"],equals:series}}},orderBy:{reflectedAt:"desc"},select:{reflection:true,reflectedAt:true}}) : null;
-    const recent=feedback?.reflection as {difficultyCategories:string[];instructorCategories:string[]}|null;
-    const extra=recent ? validFocus([...recent.difficultyCategories,...recent.instructorCategories]) : [];
-    const counts=new Map<string,number>();
-    for(const {summary} of steps)
-      for(const skill of summary.skills) counts.set(skill,(counts.get(skill)??0)+1);
-    const suggested=validFocus(steps.flatMap(s=>s.summary.skills))
-      .sort((a,b)=>(counts.get(b)??0)-(counts.get(a)??0));
-    const focus=review ? validFocus(review.focus) : suggested;
-    if(reviewed && feedback?.reflectedAt && (!review || feedback.reflectedAt.getTime()>Date.parse(review.savedAt))) {
-      focus.unshift(...extra.filter(code=>!focus.includes(code)));
-    }
-    const status={ownerId:userId,series,steps:steps.map(s=>s.summary),complete,reviewed,focus,extra,
+    const feedback=reviewed ? await db.hometownSession.findMany({
+      where:{userId,completedAt:{not:null},reflectedAt:{not:null},route:{
+        userId,placeId:privateKey(centre.id),sourceCentreId:centre.id,
+        AND:[{snapshot:{path:["series"],equals:series}},{snapshot:{path:["source"],equals:"PRIVATE_ROUTE_E"}}]
+      }},
+      orderBy:[{startedAt:"desc"},{id:"desc"}],take:12,
+      select:{startedAt:true,completionKind:true,reflection:true}
+    }) : [];
+    const progress=routeEProgress(steps.filter(s=>s.summary.reflected).map(s=>({
+      skills:s.summary.skills,instructor:s.instructor
+    })),feedback);
+    const automatic=!review || review.automatic===true;
+    const focus=automatic ? progress.suggested : validFocus(review.focus);
+    const extra=progress.history[0]?.needs??[];
+    const status={ownerId:userId,series,steps:steps.map(s=>s.summary),complete,reviewed,focus,extra,automatic,progress,
       practiceBased:!!pool?.practiceSource,configured:this.practice.routingConfigured(),pointCount:pool?.points.length??0,latestId:latest?.id??null};
     return {centre,pool,steps,last,history,status};
   }
@@ -100,7 +109,7 @@ export class RouteEService {
       const id=last.session.id;
       await tx.$queryRawUnsafe('SELECT "id" FROM "PracticeSession" WHERE "id"=$1 AND "userId"=$2 FOR UPDATE',id,userId);
       const row=await tx.practiceSession.findFirstOrThrow({where:{id,userId,completionKind:"COMPLETED"},select:{routeSnapshot:true}});
-      const seriesReflection={series:status.series,focus:dto.focus,savedAt:new Date().toISOString()};
+      const seriesReflection={series:status.series,focus:dto.focus,automatic:dto.automatic===true,savedAt:new Date().toISOString()};
       await tx.practiceSession.update({where:{id},data:{routeSnapshot:{...row.routeSnapshot as Prisma.InputJsonObject,seriesReflection}}});
       await tx.auditLog.create({data:{userId,entity:"PracticeSession",entityId:id,action:"SERIES_REFLECTION_SAVED"}});
     });
@@ -128,8 +137,8 @@ export class RouteEService {
     templates.push(...linked.map(r=>r.points));
     const choices=candidates(pool.departure,pool.points,templates,history,status.focus);
     if(!choices.length) throw new ConflictException("No different passage combination available at this centre.");
-    const seen=new Set(history.map(h=>h.pathHash));
-    for(const step of steps) if(step.snap?.geometry) seen.add(pathHash(step.snap.geometry));
+    const comparisons=history.map(h=>roadSamples(h.geometry));
+    for(const step of steps) if(step.snap?.geometry) comparisons.push(roadSamples(step.snap.geometry));
     await this.practice.reserveRouting(userId,requestKey);
     try {
       let best:ExtraDrive|undefined,calls=0;
@@ -140,12 +149,13 @@ export class RouteEService {
         if(result.issues.some(i=>i==="ROUTING_UNAVAILABLE" || i==="ROUTING_NOT_CONFIGURED")) break;
         const checked=checkedPrivateSnapshot(result,anchors,coordinate(pool.departure));
         if(!checked || orderedCoverageIssues(checked.geometry,anchors).length) continue;
+        const samples=roadSamples(checked.geometry);
+        if(comparisons.some(previous=>similarRoad(samples,previous))) continue;
         const hash=pathHash(checked.geometry);
-        if(seen.has(hash)) continue;
         const drive:ExtraDrive={...checked,source:"PRIVATE_ROUTE_E",series:status.series,centreSlug:slug,departure:pool.departure,
           ...(pool.practiceSource ? {practiceSource:pool.practiceSource} : {}),passages,selection:selectionKey(passages),pathHash:hash};
         if(!best || matchScore(drive,status.focus)>matchScore(best,status.focus)) best=drive;
-        if(status.focus.every(c=>!["roundabouts","junctions","lanes"].includes(c)||best!.observedFeatures.includes(c))) break;
+        if(status.focus.every(c=>!["roundabouts","junctions","lanes","merging"].includes(c)||featureMatch(c,best!.observedFeatures))) break;
       }
       if(!best) throw new BadRequestException("No different 23–27 minute drive passed the road checks. Your saved routes are unchanged.");
       const chosen=best;
@@ -153,7 +163,7 @@ export class RouteEService {
         await tx.$queryRawUnsafe('SELECT "id" FROM "User" WHERE "id"=$1 FOR UPDATE',userId);
         const current=await this.context(userId,slug,tx);
         if(!current.status.reviewed || current.status.series!==status.series || digest(current.status.focus)!==digest(status.focus)
-          || !checkedPoolForDrive(current.centre,chosen) || current.history.some(h=>h.pathHash===chosen.pathHash))
+          || !checkedPoolForDrive(current.centre,chosen) || current.history.some(h=>h.pathHash===chosen.pathHash || similarRoad(roadSamples(chosen.geometry),roadSamples(h.geometry))))
           throw new ConflictException("Practice or source changed. Reload your centre.");
         const profile=await tx.preparationProfile.findUnique({where:{userId},select:{preferredLevel:true}});
         const route=await tx.hometownRoute.create({data:{userId,sourceCentreId:centre.id,placeId:privateKey(centre.id),

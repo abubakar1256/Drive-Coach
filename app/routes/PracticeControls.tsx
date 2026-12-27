@@ -10,6 +10,7 @@ import NextRoutePrompt from "./NextRoutePrompt";
 import GpsConsentDialog from "./GpsConsentDialog";
 import Link from "next/link";
 import DrivePreparation from "./DrivePreparation";
+import SessionSummary from "../practice/SmartReport";
 import RouteReflection from "../practice/RouteReflection";
 import GoogleMapsLinks from "./GoogleMapsLinks";
 import type { routeNavigationLinks } from "../../lib/route-utils";
@@ -19,10 +20,11 @@ const API = process.env.NEXT_PUBLIC_API_URL ?? "/api/v1";
 type Props = {
   onNavigation?: (id: string | null) => void;
   prepareVoice?: () => void;
+  instructorSetup?: React.ReactNode;
   onFix?: (position: GeolocationPosition) => void;
   coach?: React.ReactNode; routeLabel: string; nextRoute: RouteStep | null; centreSlug: string; paidCentreAccess: boolean; practiceReady?: boolean; routeId?: string; routeSlug: string; navigationLinks?: ReturnType<typeof routeNavigationLinks>; onPositionUpdate?: (position: GeolocationPosition) => void; onTrackingChange?: (tracking: boolean) => void; onPracticeStart?: () => void };
 
-export default function PracticeControls({ onNavigation, prepareVoice, onFix, coach, routeLabel, nextRoute, centreSlug, paidCentreAccess, practiceReady = false, routeId, routeSlug, navigationLinks, onPositionUpdate, onTrackingChange, onPracticeStart }: Props) {
+export default function PracticeControls({ onNavigation, prepareVoice, instructorSetup, onFix, coach, routeLabel, nextRoute, centreSlug, paidCentreAccess, practiceReady = false, routeId, routeSlug, navigationLinks, onPositionUpdate, onTrackingChange, onPracticeStart }: Props) {
   const router = useRouter();
   const [routeCompleted, setRouteCompleted] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -129,7 +131,7 @@ export default function PracticeControls({ onNavigation, prepareVoice, onFix, co
   }
 
   return <div className="practice-controls guided-controls" id="practice-controls">
-    <GpsConsentDialog open={consentMode !== null} routeLabel={routeLabel} starting={consentMode === "start"} onEnable={confirmGps} onWithoutGps={withoutGps} onClose={() => setConsentMode(null)} />
+    <GpsConsentDialog instructorSetup={paidCentreAccess ? instructorSetup : null} open={consentMode !== null} routeLabel={routeLabel} starting={consentMode === "start"} onEnable={confirmGps} onWithoutGps={withoutGps} onClose={() => setConsentMode(null)} />
     <div className="guide-stage">
       <span>{nl ? `Stap ${step} van 3` : `Step ${step} of 3`}</span>
       <div aria-hidden="true">{titles.map((title, i) => <i key={title} className={i < step ? "filled" : ""} />)}</div>
@@ -180,6 +182,7 @@ export default function PracticeControls({ onNavigation, prepareVoice, onFix, co
       <button id="practice-end" className="start-practice-button is-active" onClick={() => void completePractice()} disabled={busy}>{locale === "nl" ? "Oefenrit stoppen" : "End practice"} <span>□</span></button>
     </>}
     {step === 3 && <>
+      {sessionId && <SessionSummary key={sessionId} id={sessionId} revision={Number(reflected)} />}
       {routeCompleted && sessionId && <RouteReflection key={sessionId} sessionId={sessionId} centreSlug={centreSlug} onSaved={()=>setReflected(true)} />}
       {(reportSession || sessionId) && <Link className="drive-report-link" href={`/practice/${reportSession ?? sessionId}`}>{nl ? "Bekijk ritverslag en checklist" : "View after-drive report & checklist"} ↗</Link>}
       {routeCompleted && reflected && <NextRoutePrompt routeLabel={routeLabel} nextRoute={nextRoute} centreSlug={centreSlug} paidCentreAccess={paidCentreAccess} completed={routeCompleted} />}
