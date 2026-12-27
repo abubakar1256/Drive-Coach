@@ -21,8 +21,8 @@ type Props = {
   onNavigation?: (id: string | null) => void;
   prepareVoice?: () => void;
   instructorSetup?: React.ReactNode;
-  onFix?: (position: GeolocationPosition) => void;
-  coach?: React.ReactNode; routeLabel: string; nextRoute: RouteStep | null; centreSlug: string; paidCentreAccess: boolean; practiceReady?: boolean; routeId?: string; routeSlug: string; navigationLinks?: ReturnType<typeof routeNavigationLinks>; onPositionUpdate?: (position: GeolocationPosition) => void; onTrackingChange?: (tracking: boolean) => void; onPracticeStart?: () => void };
+  onFix?: (position: GeolocationPosition) => boolean;
+  coach?: React.ReactNode; routeLabel: string; nextRoute: RouteStep | null; centreSlug: string; paidCentreAccess: boolean; practiceReady?: boolean; routeId?: string; routeSlug: string; navigationLinks?: ReturnType<typeof routeNavigationLinks>; onPositionUpdate?: (position: GeolocationPosition, recording: boolean) => void; onTrackingChange?: (tracking: boolean) => void; onPracticeStart?: () => void };
 
 export default function PracticeControls({ onNavigation, prepareVoice, instructorSetup, onFix, coach, routeLabel, nextRoute, centreSlug, paidCentreAccess, practiceReady = false, routeId, routeSlug, navigationLinks, onPositionUpdate, onTrackingChange, onPracticeStart }: Props) {
   const router = useRouter();
@@ -77,13 +77,14 @@ export default function PracticeControls({ onNavigation, prepareVoice, instructo
     setGpsPending(true); setMessage(locale === "nl" ? "Wachten op locatietoestemming en een GPS-signaal…" : "Waiting for location permission and a GPS signal…");
     const onPosition = (position: GeolocationPosition) => {
       if (generation !== watchGeneration.current) return;
-      onFix?.(position);
+      const recording = onFix?.(position) ?? true;
       const location = practiceLocation(position, []);
       if (!location.valid) { setMessage(locale === "nl" ? "Ongeldige GPS-positie. Wacht op een nieuw signaal." : "Invalid GPS position. Waiting for a new signal."); return; }
       setGpsPending(false); setTracking(true); onTrackingChange?.(location.reliable);
       setGpsSignal(location.reliable ? "good" : "weak");
       setMessage(location.reliable ? routeCopy.gpsEnabled : (locale === "nl" ? "Zwak of verouderd GPS-signaal. De route blijft in beeld; probeer buiten op je telefoon. Je kunt Google Maps hieronder openen." : "Weak or outdated GPS signal. The route stays in view; try outdoors on your phone. You can open Google Maps below."));
-      if (location.reliable) onPositionUpdate?.(position);
+      if (location.reliable) onPositionUpdate?.(position,recording);
+      if (!recording) return;
       const speedKph = position.coords.speed !== null && Number.isFinite(position.coords.speed) && position.coords.speed >= 0 && position.coords.speed * 3.6 <= 300 ? position.coords.speed * 3.6 : undefined;
       void authFetch(`${API}/practice-sessions/${activeSessionId}/track`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ latitude: position.coords.latitude, longitude: position.coords.longitude, accuracyM: position.coords.accuracy, speedKph, recordedAt: Number.isFinite(position.timestamp) ? new Date(position.timestamp).toISOString() : undefined }) }).then(async response => {
         if (generation !== watchGeneration.current) return;
@@ -143,7 +144,7 @@ export default function PracticeControls({ onNavigation, prepareVoice, instructo
     {message && <p role="status" className="practice-message">{message}</p>}
     {step === 1 && <>
       <GoogleMapsLinks mode="start" links={navigationLinks ?? null} routeLabel={routeLabel} />
-      <p>{nl ? "Kom hier terug zodra je veilig bij het startpunt geparkeerd staat." : "Once parked at the start, return here to begin."}</p>
+      <p>{nl ? "Kies live navigatie voor begeleiding naar het startpunt en tijdens de oefenrit." : "Choose live navigation for directions to the start and along the practice route."}</p>
       <button className="start-practice-button" onClick={requestPractice} disabled={busy || !practiceReady}>
         {nl ? "Start oefenrit · Live navigatie" : "Start practice · Live navigation"} <span aria-hidden="true">→</span>
       </button>

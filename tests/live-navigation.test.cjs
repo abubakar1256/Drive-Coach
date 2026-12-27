@@ -22,7 +22,7 @@ const {checkedPrivateSnapshot} = require("../api/dist/src/learning/personalizati
 const {snapshotDistance} = require("../api/dist/src/learning/practice-progress");
 const {instructorPlan} = require("../api/dist/src/learning/voice-instructor");
 const {coverageFingerprint} = require("../api/dist/src/learning/personalization-policy");
-const {createNavigator,matchesRoad} = load("lib/live-navigation.ts");
+const {createNavigator,matchesRoad,atPracticeStart} = load("lib/live-navigation.ts");
 const geometry = [[5,50],[5,50.005],[5.008,50.005],[5.008,50],[5,50]];
 const points = geometry.map(([longitude,latitude])=>({latitude,longitude}));
 const steps = geometry.map((location,i)=>({
@@ -204,7 +204,7 @@ test("continuous guidance: browser voice speaks once per cue, supports mute and 
   t.after(()=>{effects.forEach(e=>e?.stop?.());for(const key of ["window","document","requestAnimationFrame","cancelAnimationFrame"])delete global[key];});
   const {useLiveNavigation}=load("app/routes/LiveNavigation.tsx",{
     react,"../../lib/useLocale":{useCurrentLocale:()=>"en"},
-    "../../lib/live-navigation":{createNavigator,matchesRoad},"./live-navigation.css":{},
+    "../../lib/live-navigation":{createNavigator,matchesRoad,atPracticeStart},"./live-navigation.css":{},
     "../../lib/clientSession":{authFetch:async()=>({ok:true,json:async()=>coachedPlan})}
   });
   function render(){cursor=0;const result=useLiveNavigation(geometry);callbacks.splice(0).forEach(fn=>fn());return result;}
@@ -217,7 +217,7 @@ test("continuous guidance: browser voice speaks once per cue, supports mute and 
   render();
   await new Promise(r=>setImmediate(r));
   ui=render();
-  ui.setFix({timestamp:Date.now(),coords:{latitude:50,longitude:5,accuracy:4}});
+  assert.equal(ui.setFix({timestamp:Date.now(),coords:{latitude:50,longitude:5,accuracy:4}}),true);
   render();ui=render();
   assert.equal(spoken.filter(m=>m==="Head north").length,1);
   ui=render();
@@ -249,6 +249,85 @@ test("continuous guidance: browser voice speaks once per cue, supports mute and 
   ui.changeSession(null);
   assert.equal(render().panel,null);
   assert.ok(cancelled>=2);
+  ui.changeSession("next-drive");
+  render();
+  await new Promise(r=>setImmediate(r));
+  ui=render();
+  assert.equal(ui.setFix({timestamp:clock,coords:{latitude:50.0008,longitude:5,accuracy:4}}),false);
+  render();ui=render();
+  const action=ui.panel.props.children.find(c=>c?.props?.className==="guidance-start");
+  assert.equal(action.props.children[0].props.children[0],"Navigate to Start Point");
+  assert.equal(ui.setFix({timestamp:clock+10,coords:{latitude:50,longitude:5,accuracy:90}}),false);
+  assert.equal(ui.setFix({timestamp:clock+20,coords:{latitude:50,longitude:5,accuracy:5}}),true);
+  render();ui=render();
+  assert.ok(!ui.panel.props.children.some(c=>c?.props?.className==="guidance-start"));
+  ui.changeSession(null);
+  render();
+});
+
+test("directions to start require a tap and switch to practice once at the meeting point",async t=>{
+  const {rejoinDrive}=require("../api/dist/src/learning/rejoin");
+  const {trackProgress}=require("../api/dist/src/learning/practice-progress");
+  const snap={geometry,points:geometry,distanceM:driving.distanceM};
+  const origin=[5.001,50.0006], crossing=[5,50.0006], approach=[origin,crossing,geometry[0]];
+  const fix={latitude:origin[1],longitude:origin[0],accuracyM:5,recordedAt:new Date().toISOString(),destination:"start"};
+  const old=process.env.MAPBOX_DIRECTIONS_TOKEN;
+  process.env.MAPBOX_DIRECTIONS_TOKEN="test-only";
+  t.after(()=>{if(old===undefined)delete process.env.MAPBOX_DIRECTIONS_TOKEN;else process.env.MAPBOX_DIRECTIONS_TOKEN=old});
+  let requests=0, reservations=0;
+  const reserve=async()=>{reservations++};
+  t.mock.method(global,"fetch",async url=>{
+    requests++;
+    const u=new URL(url);
+    assert.ok(u.pathname.endsWith(origin.join(",")+";"+geometry[0].join(",")));
+    assert.equal(u.searchParams.has("bearings"),false);
+    const steps=approach.map((location,i)=>({maneuver:{location,type:["depart","turn","arrive"][i],
+      instruction:["Head west","Turn south","Arrive"][i]}}));
+    return {ok:true,json:async()=>({code:"Ok",routes:[{duration:35,geometry:{coordinates:approach},legs:[{steps}]}]})};
+  });
+  for(const [progress,visited,bad] of [[0,1,fix],[100,1,fix],[0,0,{...fix,accuracyM:75}],[0,0,{...fix,recordedAt:new Date(0).toISOString()}]]){
+    await assert.rejects(rejoinDrive(snap,progress,visited,bad,"en",reserve),/recent position/);
+  }
+  assert.equal(trackProgress(snap,0,0,crossing,4,60).reason,"AWAITING_START");
+  assert.equal(trackProgress(snap,0,0,geometry[0],4,60).visited,1);
+  let clock=100000;
+  const sample=(coordinate,accuracy=4)=>({coordinate,accuracy,timestamp:clock,heading:null});
+  const nav=createNavigator({...plan,durationSec:1500},async(_,signal,destination)=>{
+    assert.equal(destination,"start");
+    return rejoinDrive(snap,0,0,fix,"en",reserve);
+  });
+  assert.equal(nav.update(sample(origin),clock).state,"start");
+  nav.navigateToStart(sample(origin,80),clock);
+  assert.equal(reservations,0);
+  nav.navigateToStart(sample(origin),clock);
+  nav.navigateToStart(sample(origin),clock);
+  assert.ok(nav.update(sample(origin),clock).rerouting);
+  await new Promise(r=>setImmediate(r));
+  assert.equal(requests,1);
+  assert.equal(reservations,1);
+  const first=nav.update(sample(origin),clock);
+  assert.equal(first.speech,"Head west");
+  assert.equal(first.remainingSec,35);
+  assert.deepEqual(first.detour,approach);
+  clock+=4000;
+  assert.ok(nav.update(sample(crossing),clock).toStart);
+  clock+=1000;
+  assert.equal(nav.update(sample(geometry[0],80),clock).state,"weak");
+  clock+=3000;
+  const handoff=nav.update({...sample(geometry[0]),heading:180},clock);
+  assert.equal(handoff.state,"drive");
+  assert.equal(handoff.detour,undefined);
+  assert.equal(handoff.remainingSec,1500);
+  assert.match(handoff.speech,/Start point reached.*Head north/);
+  assert.equal(nav.update(sample(geometry[0]),clock).speech,undefined);
+  const denied=createNavigator(plan,async()=>{throw Error("No allowance")});
+  denied.navigateToStart(sample(origin),clock);
+  await new Promise(r=>setImmediate(r));
+  assert.equal(denied.update(sample(origin),clock).startError,true);
+  const cancelled=createNavigator(plan,async(_,signal)=>{await new Promise(resolve=>signal.addEventListener("abort",resolve));throw Error("Cancelled")});
+  cancelled.navigateToStart(sample(origin),clock);
+  cancelled.cancel();
+  assert.equal(cancelled.update(sample(origin),clock).toStart,undefined);
 });
 
 test("automatic reroute: sustained deviation, timed return, cancellation and original route recovery",async t=>{
