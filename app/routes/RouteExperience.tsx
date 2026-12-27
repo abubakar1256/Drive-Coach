@@ -27,7 +27,6 @@ export default function RouteExperience({ centre, routeId, routeSlug, initialDri
   const nl = locale === "nl";
   const routeLabel = localizeText(rawRouteLabel, locale);
   const [activeCentre, setActiveCentre] = useState(centre);
-  const guidance = useLiveNavigation(activeCentre.roadGeometry);
   const [accessMode, setAccessMode] = useState<"preview" | "full">("preview");
   const [livePosition, setLivePosition] = useState<[number, number] | null>(null);
   const [liveTrack, setLiveTrack] = useState<[number, number][]>([]);
@@ -76,11 +75,13 @@ export default function RouteExperience({ centre, routeId, routeSlug, initialDri
     ? routeNavigationLinks(activeCentre.routeCoordinates.map(([longitude, latitude]) => ({ longitude, latitude })))
     : null, [accessMode, driving?.valid, activeCentre.routeCoordinates]);
   const hasMapboxToken = Boolean(process.env.NEXT_PUBLIC_MAPBOX_TOKEN);
-  function handlePositionUpdate(position: GeolocationPosition) {
+  const guidance = useLiveNavigation(activeCentre.roadGeometry,false,navigationLinks);
+  function handlePositionUpdate(position: GeolocationPosition, recording: boolean) {
     const location = practiceLocation(position, activeCentre.roadGeometry ?? []);
     if (!location.reliable) return;
     const coordinate = location.coordinate;
     setLivePosition(coordinate);
+    if (!recording) return;
     setLiveTrack((current) => current.length > 0 && current[current.length - 1][0] === coordinate[0] && current[current.length - 1][1] === coordinate[1] ? current : [...current, coordinate]);
   }
   function resetPracticeTrack() {

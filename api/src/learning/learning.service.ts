@@ -219,7 +219,8 @@ export class LearningService {
     if (!driving.valid || !driving.navigation || !sameRoad(snapshot.geometry, driving.coordinates)) {
       throw new ConflictException("No matching directions for this saved drive");
     }
-    const plan = { navigation: driving.navigation, geometry: snapshot.geometry, progressM: session.progressM, durationSec: driving.durationSec };
+    const plan = { navigation: driving.navigation, geometry: snapshot.geometry, progressM: session.progressM, durationSec: driving.durationSec,
+      started: session.visitedPoints > 0 || session.progressM > 0 };
     if (!access.premium) return plan;
     const recent = await this.prisma.selfReflection.findFirst({
       where:{userId, session:{completedAt:{not:null},route:{centreId:access.route.centreId}}},
@@ -332,6 +333,7 @@ export class LearningService {
       const now = new Date();
       if (last && now.getTime() - last.recordedAt.getTime() < 1000) return { accepted: false, reason: "GPS_THROTTLED", completionPct: session.completionPct };
       const result = trackProgress(snapshot, session.progressM, session.visitedPoints, [dto.longitude, dto.latitude], dto.accuracyM, last ? (now.getTime() - last.recordedAt.getTime()) / 1000 : 1);
+      if (result.reason === "AWAITING_START") return { ...result, completionPct:session.completionPct };
       // Keep consented, throttled samples even when route-progress rejects them:
       // otherwise off-route/weak-signal observations disappear from the report.
       await tx.practiceTrackPoint.create({ data: { sessionId, latitude: dto.latitude, longitude: dto.longitude, accuracyM: dto.accuracyM, speedKph: dto.speedKph, recordedAt: now } });

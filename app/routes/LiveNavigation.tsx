@@ -2,12 +2,18 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { authFetch } from "../../lib/clientSession";
-import { createNavigator, matchesRoad, type Direction, type Guidance } from "../../lib/live-navigation";
+import { atPracticeStart, createNavigator, matchesRoad, type Direction, type Fix, type Guidance } from "../../lib/live-navigation";
 import { useCurrentLocale } from "../../lib/useLocale";
 import "./live-navigation.css";
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? "/api/v1";
 type Coordinate = [number,number];
+
+function gpsSample(position: GeolocationPosition): Fix {
+  const { latitude, longitude, accuracy, heading, speed } = position.coords;
+  return {coordinate:[longitude,latitude],timestamp:position.timestamp,accuracy,speed,
+    heading:heading !== null && Number.isFinite(heading) && (speed ?? 0) > 2 ? heading : null};
+}
 
 function speak(text: string, nl: boolean, failed: () => void, reminder = false) {
   try {
@@ -30,10 +36,21 @@ function speak(text: string, nl: boolean, failed: () => void, reminder = false) 
 
 // Both session types supply the existing consented GPS stream. No second
 // watch. A confirmed deviation can request a short return route.
-export function useLiveNavigation(road: Coordinate[] | undefined, privateDrive = false) {
+export function useLiveNavigation(road: Coordinate[] | undefined, privateDrive = false, startLinks?: {googleStartUrl:string|null; wazeUrl:string|null} | null) {
   const nl = useCurrentLocale() === "nl";
   const [session, setSession] = useState<string | null>(null);
-  const [fix, setFix] = useState<GeolocationPosition | null>(null);
+  const [fix, setPosition] = useState<GeolocationPosition | null>(null);
+  const [revision, refresh] = useState(0);
+  const recording = useRef(false);
+  // A single GPS watch drives both the marker and navigation. The approach
+  // stays out of the practice history, track line and deviation report.
+  function setFix(position: GeolocationPosition) {
+    setPosition(position);
+    if (!recording.current && road?.[0] && atPracticeStart(road[0],gpsSample(position),Date.now())) {
+      recording.current = true;
+    }
+    return recording.current;
+  }
   const [voice, setVoice] = useState(true);
   const [instructor,setInstructor] = useState(false);
   const activeTip = useRef<SpeechSynthesisUtterance | null>(null);
@@ -121,7 +138,8 @@ export function useLiveNavigation(road: Coordinate[] | undefined, privateDrive =
     collapse();
     setSession(id);
     if (id) { setRun(n => n+1); setError(false); }
-    setFix(null);
+    recording.current = false;
+    setPosition(null);
     setDirection(undefined);
     setEngine(undefined);
     if (!id && banner.current) window.speechSynthesis?.cancel();
@@ -141,16 +159,18 @@ export function useLiveNavigation(road: Coordinate[] | undefined, privateDrive =
       if (!response.ok) throw Error();
       const plan: Guidance = await response.json();
       if (!road || !matchesRoad(plan,road,nl ? "nl":"en")) throw Error();
-      if (!abort.signal.aborted) setEngine(createNavigator(plan,async (sample,signal) => {
+      if (abort.signal.aborted) return;
+      if (plan.started || plan.progressM > 0) recording.current = true;
+      setEngine(createNavigator({...plan,started:recording.current},async (sample,signal,destination) => {
         const [longitude,latitude] = sample.coordinate;
         const response = await authFetch(`${endpoint}/rejoin?language=${language}`, {
           method:"POST",signal,cache:"no-store",headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({ longitude,latitude,accuracyM:sample.accuracy,heading:sample.heading ?? undefined,
+          body:JSON.stringify({ destination,longitude,latitude,accuracyM:sample.accuracy,heading:sample.heading ?? undefined,
             recordedAt:new Date(sample.timestamp).toISOString() }),
         });
         if (!response.ok) throw Error("No return directions");
         return response.json();
-      }));
+      },()=>{if (!abort.signal.aborted) refresh(n=>n+1);}));
     }).catch(() => { if (!abort.signal.aborted) setError(true); });
     return () => { abort.abort(); window.speechSynthesis?.cancel(); };
   },[session,run,nl,privateDrive,retry,road]);
@@ -162,7 +182,7 @@ export function useLiveNavigation(road: Coordinate[] | undefined, privateDrive =
       setVisible(!document.hidden);
       if (document.hidden) {
         window.speechSynthesis?.cancel();
-        setFix(null);
+        setPosition(null);
         setDirection(undefined);
       }
     }
@@ -187,11 +207,9 @@ export function useLiveNavigation(road: Coordinate[] | undefined, privateDrive =
 
   useEffect(() => {
     if (!engine || !fix || !visible || document.hidden) return;
-    const { latitude, longitude, accuracy, heading, speed } = fix.coords;
     const synth = window.speechSynthesis;
     const coachReady = instructor && voice && !voiceError && !synth?.speaking && !synth?.pending;
-    const next = engine.update({coordinate:[longitude,latitude], timestamp:fix.timestamp, accuracy, speed,
-      heading: heading !== null && Number.isFinite(heading) && (speed ?? 0) > 2 ? heading : null},Date.now(),coachReady);
+    const next = engine.update(gpsSample(fix),Date.now(),coachReady);
     function display(d: Direction) {
       setDirection(d);
       if (voice && d.speech) speakNow(d.speech);
@@ -207,7 +225,13 @@ export function useLiveNavigation(road: Coordinate[] | undefined, privateDrive =
     if (next.state === "finish" || next.state === "weak") return;
     const timer = setTimeout(() => display(engine.weak()), Math.max(0,fix.timestamp + 8100 - Date.now()));
     return () => clearTimeout(timer);
-  },[engine,fix,visible,voice,voiceError,instructor,nl,speakNow]);
+  },[engine,fix,visible,voice,voiceError,instructor,nl,speakNow,revision]);
+
+  function navigateToStart() {
+    if (!engine || !fix || !visible || document.hidden) return;
+    engine.navigateToStart(gpsSample(fix));
+    refresh(n=>n+1);
+  }
 
   const changeVoice = () => {
     activeTip.current=null;
@@ -230,7 +254,7 @@ export function useLiveNavigation(road: Coordinate[] | undefined, privateDrive =
   const coachOn = instructor && voice && !voiceError;
   const panel = session && <div ref={banner} className="live-guidance" data-warning={error || ["off","weak"].includes(direction?.state ?? "")}>
     <div className="live-guidance-top">
-      <span>{direction?.detour ? (nl ? "Terug naar de route" : "Rejoining route") : nl ? "Mapbox · Live navigatie" : "Mapbox · Live navigation"}</span>
+      <span>{direction?.toStart ? (nl ? "Naar startpunt" : "To start point") : direction?.detour ? (nl ? "Terug naar de route" : "Rejoining route") : nl ? "Mapbox · Live navigatie" : "Mapbox · Live navigation"}</span>
       {error ? <button type="button" onClick={()=>setRetry(n=>n+1)}>{nl?"Opnieuw":"Retry"}</button> :
         <button type="button" aria-pressed={voice && !voiceError} onClick={changeVoice}>
           {voiceError ? (nl ? "Stem opnieuw proberen" : "Retry voice") : voice ? (nl ? "Stem aan" : "Voice on") : (nl ? "Stem uit" : "Voice off")}
@@ -253,6 +277,19 @@ export function useLiveNavigation(road: Coordinate[] | undefined, privateDrive =
       <div>{distance !== undefined && <b>{distance >= 1000 ? (distance/1000).toFixed(1)+" km" : distance+" m"}</b>}
         <strong>{error ? unavailable : direction?.instruction ?? waiting}</strong></div>
     </div>
+    {direction?.state === "start" && !direction.toStart && !error && <div className="guidance-start">
+      <button type="button" onClick={navigateToStart} disabled={!!direction.retryIn}>
+        {nl ? "Navigeer naar het startpunt" : "Navigate to Start Point"}
+        {direction.retryIn ? ` (${direction.retryIn}s)` : <span aria-hidden="true"> →</span>}
+      </button>
+      <small role="status">{direction.startError
+        ? (nl ? "Geen route gevonden. Probeer het later opnieuw of gebruik Google Maps of Waze." : "Directions unavailable. Try again later or use Google Maps or Waze.")
+        : (nl ? "Je oefenrit begint automatisch bij het startpunt." : "Practice starts automatically at the meeting point.")}</small>
+      {direction.startError && startLinks && <div className="guidance-start-links">
+        {startLinks.googleStartUrl && <a href={startLinks.googleStartUrl} referrerPolicy="no-referrer">Google Maps ↗</a>}
+        {startLinks.wazeUrl && <a href={startLinks.wazeUrl} referrerPolicy="no-referrer">Waze ↗</a>}
+      </div>}
+    </div>}
     {voiceError && <small role="status">{nl ? "Geen audio. Volg de visuele aanwijzingen." : "Audio unavailable. Visual guidance only."}</small>}
     {direction?.state === "finish" && <a onClick={collapse} href={privateDrive ? "#private-end" : "#practice-end"}>{nl ? "Naar einde oefenrit" : "Go to end practice"} ↓</a>}
   </div>;
@@ -265,7 +302,7 @@ export function useLiveNavigation(road: Coordinate[] | undefined, privateDrive =
   }
   const footer = session && <div className="navigation-stats">
     <div><strong>{seconds === undefined ? "—" : Math.ceil(seconds/60)+" min"}</strong><span>{nl?"Resterende tijd":"Est. time left"}</span></div>
-    <div><strong>{metres === undefined ? "—" : metres < 1000 ? Math.round(metres)+" m" : (metres/1000).toFixed(1)+" km"}</strong><span>{nl?"Te gaan":"Distance left"}</span></div>
+    <div><strong>{metres === undefined ? "—" : metres < 1000 ? Math.round(metres)+" m" : (metres/1000).toFixed(1)+" km"}</strong><span>{direction?.toStart ? (nl?"Tot start":"To start") : nl?"Te gaan":"Distance left"}</span></div>
     <div><strong>{arrival}</strong><span>{nl?"Aankomst":"Arrival"}</span></div>
     {isFull && <button type="button" onClick={controls}>{nl?"Ritopties":"Drive controls"}</button>}
   </div>;

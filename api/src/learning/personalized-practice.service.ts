@@ -234,6 +234,7 @@ export class PersonalizedPracticeService {
       navigation = result.navigation;
     }
     return { navigation, geometry: snap.geometry, progressM: session.progressM, durationSec: snap.durationSec,
+      started: session.visitedPoints > 0 || session.progressM > 0,
       instructor:instructorPlan(navigation,snap.geometry,route.focusCodes) };
   }
 
@@ -260,6 +261,7 @@ export class PersonalizedPracticeService {
       if(lastObservation && now.getTime()-lastObservation<1000)return {accepted:false,reason:"GPS_THROTTLED"};
       const snapshot=session.route.snapshot as unknown as PrivateSnapshot | ExtraDrive;
       const result=trackProgress(snapshot,current.progressM,current.visitedPoints,[dto.longitude,dto.latitude],dto.accuracyM,current.lastSampleAt?(now.getTime()-current.lastSampleAt.getTime())/1000:1);
+      if (result.reason === "AWAITING_START") return result;
       const stats=recordObservation(snapshot,current.reportStats,{
         longitude:dto.longitude,latitude:dto.latitude,accuracyM:dto.accuracyM??null,recordedAt:now.getTime()
       });

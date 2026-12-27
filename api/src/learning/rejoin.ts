@@ -1,10 +1,11 @@
 import { BadRequestException, ServiceUnavailableException } from "@nestjs/common";
-import { IsDateString, IsNumber, IsOptional, Max, Min } from "class-validator";
+import { IsDateString, IsIn, IsNumber, IsOptional, Max, Min } from "class-validator";
 import { navigationInstructions, type NavigationLanguage } from "../routes/navigation-instructions";
 import type { Coordinate } from "../routes/route-quality";
 import { metres, snapshotDistance, type PracticeSnapshot } from "./practice-progress";
 
 export class RejoinDto {
+  @IsOptional() @IsIn(["start", "rejoin"]) destination?: "start" | "rejoin";
   @IsNumber() @Min(-90) @Max(90) latitude!: number;
   @IsNumber() @Min(-180) @Max(180) longitude!: number;
   @IsNumber() @Min(0) @Max(25) accuracyM!: number;
@@ -45,12 +46,19 @@ export function returnTarget(snapshot: PracticeSnapshot, progress: number, visit
 
 export async function rejoinDrive(snapshot: PracticeSnapshot, progress: number, visited: number,
   fix: RejoinDto, language: NavigationLanguage, reserve: () => Promise<void>) {
-  const target = returnTarget(snapshot,progress,visited);
+  // A trip to the start is explicitly requested, before any practice progress.
+  // The server chooses the destination on the session's checked road.
+  const toStart = fix.destination === "start";
+  const target = toStart
+    ? progress === 0 && visited === 0 && snapshot.geometry?.length >= 3
+      ? { target: snapshot.geometry[0], offset: 0, bearing: undefined } : undefined
+    : returnTarget(snapshot,progress,visited);
   const origin: Coordinate = [fix.longitude,fix.latitude];
   const age = Date.now() - Date.parse(fix.recordedAt);
   if (!target || !Number.isFinite(age) || age > 9000 || age < -3000 || !Number.isFinite(fix.accuracyM) ||
       fix.accuracyM > 25 || fix.accuracyM < 0 || !origin.every(Number.isFinite) ||
-      metres(origin,target.target) > 5000 || metres(origin,target.target) < 15)
+      !target.target?.every(Number.isFinite) ||
+      metres(origin,target.target) > (toStart ? 350000 : 5000) || metres(origin,target.target) < 15)
     throw new BadRequestException("A recent position near the active drive is required");
   const token = process.env.MAPBOX_DIRECTIONS_TOKEN ?? process.env.NEXT_PUBLIC_MAPBOX_TOKEN;
   if (!token) throw new ServiceUnavailableException("Routing unavailable");
@@ -58,19 +66,21 @@ export async function rejoinDrive(snapshot: PracticeSnapshot, progress: number, 
   const params = new URLSearchParams({
     access_token:token, geometries:"geojson", overview:"full", steps:"true",
     language:language === "nl" ? "nl-BE" : "en", voice_instructions:"true", voice_units:"metric",
-    bearings: (Number.isFinite(fix.heading) ? (Math.round(fix.heading!)%360)+",50" : "")+";"+target.bearing+",50",
     radiuses:"35;12", waypoints:"0;1"
   });
+  // A parked driver's heading is unreliable. Allow arrival from either side.
+  if (!toStart) params.set("bearings", (Number.isFinite(fix.heading) ? (Math.round(fix.heading!)%360)+",50" : "")+";"+target.bearing+",50");
   try {
     const url = "https://api.mapbox.com/directions/v5/mapbox/driving/"+origin.join(",")+";"+target.target.join(",")+"?"+params;
     const response = await fetch(url,{signal:AbortSignal.timeout(8000),cache:"no-store"});
     if (!response.ok) throw Error();
     const body = await response.json();
     const route = body.routes?.[0], geometry = route?.geometry?.coordinates;
-    if (body.code !== "Ok" || !Array.isArray(geometry) || geometry.length < 2 || geometry.length > 12000 ||
+    if (body.code !== "Ok" || !Array.isArray(geometry) || geometry.length < 2 || geometry.length > (toStart ? 35000 : 12000) ||
         geometry.some(p=>!Array.isArray(p) || p.length!==2 || !p.every(Number.isFinite) || Math.abs(p[0])>180 || Math.abs(p[1])>90) ||
-        !Number.isFinite(route.duration) || route.duration<=0 || route.duration>2700 ||
-        metres(origin,geometry[0])>35 || metres(target.target,geometry.at(-1))>15 || snapshotDistance(geometry)>20000) throw Error();
+        !Number.isFinite(route.duration) || route.duration<=0 || route.duration>(toStart ? 21600 : 2700) ||
+        metres(origin,geometry[0])>35 || metres(target.target,geometry.at(-1))>15 ||
+        snapshotDistance(geometry)>(toStart ? 500000 : 20000)) throw Error();
     const navigation = navigationInstructions(route.legs,geometry,language);
     if (!navigation) throw Error();
     // The connector's end is a merge onto the saved route, never a stop.
@@ -79,7 +89,8 @@ export async function rejoinDrive(snapshot: PracticeSnapshot, progress: number, 
     for (const step of navigation.steps) {
       step.cues = step.cues.filter(cue => !/\b(arriv\w*|destination|bestemming|aankomst|aangekomen)\b/i.test(cue.text));
     }
-    return { geometry, navigation, progressM:0, durationSec:route.duration, rejoinM:target.offset };
+    return { geometry, navigation, progressM:0, durationSec:route.duration, rejoinM:target.offset,
+      ...(toStart ? {destination:"start" as const} : {}) };
   } catch {
     throw new ServiceUnavailableException("Could not verify a road back to the practice route");
   }

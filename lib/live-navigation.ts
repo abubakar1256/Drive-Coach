@@ -10,6 +10,7 @@ const instructorPhrases = {
 } as const;
 type InstructorCue = {atM:number; kind:keyof typeof instructorPhrases; priority:number};
 export type Guidance = {
+  started?: boolean;
   instructor?: InstructorCue[];
   geometry: Coordinate[];
   progressM: number;
@@ -33,10 +34,20 @@ export type Direction = {
   remainingSec?: number;
   detour?: Coordinate[];
   rerouting?: boolean;
+  toStart?: boolean;
+  startError?: boolean;
+  retryIn?: number;
 };
 const scale = Math.PI / 180 * 6371000;
 function vector(a: Coordinate, b: Coordinate) {
   return [(b[0]-a[0]) * scale * Math.cos((a[1]+b[1])*Math.PI/360), (b[1]-a[1])*scale];
+}
+
+// The approach can overlap the outgoing road. Wait for the actual meeting
+// point before recording or advancing the practice tracker.
+export function atPracticeStart(start: Coordinate, fix: Fix, now: number) {
+  return fix.accuracy >= 0 && fix.accuracy <= 25 && now-fix.timestamp <= 8000 &&
+    now-fix.timestamp >= -2000 && Math.hypot(...vector(start,fix.coordinate)) <= 25;
 }
 
 export function matchesRoad(plan: Guidance, road: Coordinate[], locale: string) {
@@ -47,7 +58,7 @@ export function matchesRoad(plan: Guidance, road: Coordinate[], locale: string) 
 
 // Navigation is local and independent of the API's recorded completion score.
 // Only match a plausible window along the road, especially at the shared start/finish.
-function createTracker({ geometry, navigation, progressM, durationSec }: Guidance, connector = false) {
+function createTracker({ geometry, navigation, progressM, durationSec }: Guidance, connector = false, toStart = false) {
   const nl = navigation.language === "nl";
   const steps = navigation.steps;
   const segments: Array<{ a: Coordinate; dx: number; dy: number; size: number; start: number; angle: number }> = [];
@@ -113,7 +124,8 @@ function createTracker({ geometry, navigation, progressM, durationSec }: Guidanc
       bearing = s.angle;
     }
     const wrongDirection = fix.heading !== null && Math.cos((fix.heading-bearing)*Math.PI/180) < -0.7;
-    if (best > Math.max(23,fix.accuracy+8) || projection < along-24 || wrongDirection) {
+    const tolerance = lastGood || along ? 23 : 25;
+    if (best > Math.max(tolerance,fix.accuracy+8) || projection < along-24 || wrongDirection) {
       if (!lastGood && !along) return status("start", nl ? "Ga eerst naar het startpunt." : "Go to the start point first.");
       return status("off", nl ? "Buiten de route. Hervat de route zodra het veilig kan." : "Off route. Rejoin the marked route when safe.");
     }
@@ -132,7 +144,8 @@ function createTracker({ geometry, navigation, progressM, durationSec }: Guidanc
     const metresToTurn = Math.max(0,step.alongM-along);
     const direction: Direction = {
       state: "drive", ...totals, distance: Math.round(metresToTurn),
-      instruction: step.type === "arrive" && connector ? (nl ? "Volg de blauwe lijn terug naar de route" : "Follow the blue line back to the route") : step.type === "arrive" ? (nl ? "Volg de route naar het eindpunt" : "Follow the route to the finish") : step.instruction,
+      instruction: step.type === "arrive" && toStart ? (nl ? "Volg de blauwe lijn naar het startpunt" : "Follow the blue line to the start point") :
+        step.type === "arrive" && connector ? (nl ? "Volg de blauwe lijn terug naar de route" : "Follow the blue line back to the route") : step.type === "arrive" ? (nl ? "Volg de route naar het eindpunt" : "Follow the route to the finish") : step.instruction,
       modifier: step.modifier, type: step.type, bearing: fix.heading ?? bearing,
     };
     let speech: string | undefined;
@@ -157,8 +170,8 @@ function createTracker({ geometry, navigation, progressM, durationSec }: Guidanc
   return { update, weak, remaining, position: () => along, length };
 }
 
-export type RejoinPlan = Guidance & { rejoinM: number };
-export type RejoinRequest = (fix: Fix, signal: AbortSignal) => Promise<RejoinPlan>;
+export type RejoinPlan = Guidance & { rejoinM: number; destination?: "start" };
+export type RejoinRequest = (fix: Fix, signal: AbortSignal, destination: "start" | "rejoin") => Promise<RejoinPlan>;
 
 // Coach prompts are opportunistic. Skip a missed window rather than queue
 // a late prompt. Directions, signal warnings and return guidance always win.
@@ -203,15 +216,18 @@ function createInstructor(plan: Guidance) {
   return {next, pause:()=>{previousTime=0;}};
 }
 
-export function createNavigator(plan: Guidance, request?: RejoinRequest) {
+export function createNavigator(plan: Guidance, request?: RejoinRequest, onRouteReady?: () => void) {
   const instructor = createInstructor(plan);
   const original = createTracker(plan);
   const nl = plan.navigation.language === "nl";
   let connector: { tracker: ReturnType<typeof createTracker>; line: Coordinate[]; offset: number } | undefined;
   let pending: AbortController | undefined;
   let failed = false, offSince = 0, lastSample = 0, observations = 0, retryAfter = 0;
+  let started = Boolean(plan.started || plan.progressM > 0);
+  let toStart = false, prompted = false;
 
   function resetAttempt() {
+    if (pending && !connector) toStart = false;
     pending?.abort();
     pending = undefined;
     offSince = observations = 0;
@@ -228,19 +244,86 @@ export function createNavigator(plan: Guidance, request?: RejoinRequest) {
     pending = controller;
     retryAfter = now + 46000;
     failed = false;
-    void request(fix,controller.signal).then(result => {
+    const destination = toStart ? "start" : "rejoin";
+    void request(fix,controller.signal,destination).then(result => {
       if (controller.signal.aborted) return;
       if (!Number.isFinite(result.rejoinM) || result.rejoinM < original.position()-100 ||
           result.rejoinM > original.position()+160 || result.rejoinM > original.length ||
           result.navigation.language !== plan.navigation.language || result.geometry.length < 2 ||
           result.navigation.steps.length < 2 || result.progressM !== 0) throw Error("Invalid return route");
-      connector = {tracker:createTracker(result,true),line:result.geometry,offset:result.rejoinM};
+      if (toStart && (result.destination !== "start" || result.rejoinM !== 0 ||
+          !(Math.hypot(...vector(plan.geometry[0],result.geometry[result.geometry.length-1])) <= 15))) {
+        throw Error("Unexpected start point");
+      }
+      connector = {tracker:createTracker(result,true,toStart),line:result.geometry,offset:result.rejoinM};
       observations = offSince = 0;
-    }).catch(() => { if (!controller.signal.aborted) failed = true; })
-      .finally(() => { if (pending === controller) pending = undefined; });
+    }).catch(() => {
+      if (controller.signal.aborted) return;
+      failed = true;
+      if (toStart) { toStart = false; connector = undefined; }
+    }).finally(() => {
+      if (pending === controller) { pending = undefined; onRouteReady?.(); }
+    });
+  }
+
+  function navigateToStart(fix: Fix, now = Date.now()) {
+    if (started || !request || pending || now < retryAfter || !Number.isFinite(fix.accuracy) || fix.accuracy > 25 ||
+        fix.accuracy < 0 || !Number.isFinite(fix.timestamp) || !fix.coordinate.every(Number.isFinite) ||
+        now-fix.timestamp > 8000 || fix.timestamp > now+2000 || atPracticeStart(plan.geometry[0],fix,now)) return;
+    toStart = true;
+    startRequest(fix,now);
+  }
+
+  function observeDeviation(fix: Fix, now: number) {
+    if (fix.timestamp <= lastSample) return;
+    if (fix.timestamp-lastSample > 8000) observations = 0;
+    if (!observations) offSince = fix.timestamp;
+    lastSample = fix.timestamp;
+    observations++;
+    if (observations >= 3 && fix.timestamp-offSince >= 5000) startRequest(fix,now);
+  }
+
+  function approach(fix: Fix, now: number): Direction {
+    if (!Number.isFinite(fix.timestamp) || now-fix.timestamp > 8000 || fix.timestamp > now+2000 ||
+        !Number.isFinite(fix.accuracy) || fix.accuracy < 0 || fix.accuracy > 25 || !fix.coordinate.every(Number.isFinite)) return pause();
+    if (atPracticeStart(plan.geometry[0],fix,now)) {
+      const guided = toStart;
+      resetAttempt();
+      connector = undefined;
+      toStart = false;
+      started = true;
+      // The last heading belongs to the approach, not the first practice road.
+      const first = original.update({...fix, heading:null},now);
+      if (guided) first.speech = (nl ? "Startpunt bereikt. De oefenrit begint. " : "Start point reached. Practice begins. ") +
+        (first.speech ?? plan.navigation.steps[0].instruction);
+      return first;
+    }
+    if (!toStart) {
+      const instruction = nl ? "Ga eerst naar het startpunt." : "Go to the start point first.";
+      const speech = prompted ? undefined : instruction;
+      prompted = true;
+      return {state:"start",instruction,speech,startError:failed,retryIn:Math.max(0,Math.ceil((retryAfter-now)/1000))};
+    }
+    if (connector) {
+      const step = connector.tracker.update(fix,now);
+      if (step.state === "drive") {
+        resetAttempt();
+        return {...step, toStart:true, detour:connector.line};
+      }
+      if (step.state === "weak") return pause();
+      // A snapped destination can sit a few metres from the actual start.
+      if (step.state === "finish" && Math.hypot(...vector(fix.coordinate,plan.geometry[0])) <= 45) return {state:"drive",toStart:true,detour:connector.line,
+        instruction:nl ? "Ga naar het gemarkeerde startpunt." : "Continue to the marked start point."};
+      observeDeviation(fix,now);
+      if (!pending) return {state:"off",toStart:true,detour:connector.line,
+        instruction:nl ? "Buiten de route naar het startpunt." : "Off the route to the start point."};
+    }
+    return {state:"start",toStart:true,rerouting:true,
+      instruction:nl ? "Route naar het startpunt berekenen…" : "Finding directions to the start…"};
   }
 
   function navigate(fix: Fix, now: number): Direction {
+    if (!started) return approach(fix,now);
     // Match the original line first on every fix. Detours never replace the
     // saved session geometry or artificially advance the completion score.
     const normal = original.update(fix,now);
@@ -270,13 +353,7 @@ export function createNavigator(plan: Guidance, request?: RejoinRequest) {
       resetAttempt();
       return normal;
     }
-    if (fix.timestamp > lastSample) {
-      if (fix.timestamp-lastSample > 8000) observations = 0;
-      if (!observations) offSince = fix.timestamp;
-      lastSample = fix.timestamp;
-      observations++;
-      if (observations >= 3 && fix.timestamp-offSince >= 5000) startRequest(fix,now);
-    }
+    observeDeviation(fix,now);
     if (pending) return { ...normal, rerouting:true,
       instruction:nl ? "Terugweg berekenen…" : "Finding a way back to your route…" };
     if (failed) return { ...normal, instruction:nl ? "Geen terugweg beschikbaar. Parkeer veilig en controleer de kaart." :
@@ -288,5 +365,5 @@ export function createNavigator(plan: Guidance, request?: RejoinRequest) {
     const reminder = instructor.next(direction,fix,original.position(),coaching,now);
     return reminder ? {...direction,reminder} : direction;
   }
-  return { update, weak:pause, cancel:resetAttempt, hasInstructor: Boolean(plan.instructor?.length) };
+  return { update, weak:pause, cancel:resetAttempt, navigateToStart, hasInstructor: Boolean(plan.instructor?.length) };
 }

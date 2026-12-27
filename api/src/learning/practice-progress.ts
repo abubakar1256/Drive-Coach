@@ -10,6 +10,11 @@ export function snapshotDistance(geometry: Coordinate[]) {
 // Route-following only: this is not a score of driving skill or a pass/fail test.
 export function trackProgress(snapshot: PracticeSnapshot, progressM: number, visited: number, current: Coordinate, accuracyM: number | undefined, elapsedSec: number) {
   if (!Number.isFinite(accuracyM) || accuracyM! > 60 || accuracyM! < 0) return { accepted: false, progressM, visited, reason: "GPS_ACCURACY" };
+  // The drive to the meeting point can cross the first practice road.
+  if (visited === 0 && progressM === 0 && (accuracyM! > 25 || !snapshot.geometry[0] ||
+      !(metres(current,snapshot.geometry[0]) <= 25))) {
+    return { accepted:false, progressM, visited, reason:"AWAITING_START" };
+  }
   let distance = 0, best = Infinity, projected = progressM;
   const maxAdvance = visited === 0 ? 150 : Math.min(2000, Math.max(100, elapsedSec * 45));
   for (let i = 1; i < snapshot.geometry.length; i++) {

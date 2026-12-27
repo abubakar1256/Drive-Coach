@@ -9,6 +9,16 @@
   overflow-wrap: anywhere;
 }
 .live-guidance[data-warning=true] { background: #704100 }
+.guidance-start { display:grid; gap:7px; text-align:center }
+.guidance-start button {
+  background:#c9f4da; color:#103e34; border:0; border-radius:14px;
+  min-height:48px; padding:10px 14px; font:inherit; font-weight:700; cursor:pointer;
+}
+.guidance-start button:focus-visible { outline:3px solid #ffd08a; outline-offset:2px }
+.guidance-start button:disabled { opacity:.8; cursor:wait }
+.guidance-start small { font-size:13px; line-height:1.4 }
+.guidance-start-links { display:flex; justify-content:center; gap:20px }
+.guidance-start-links a { display:inline-flex; align-items:center; min-height:44px; font-weight:700 }
 .live-guidance-top, .live-guidance-turn { display:flex; align-items:center; gap:14px }
 .live-guidance-top { justify-content:space-between; font-size:14px; font-weight:600 }
 .live-guidance-top button {
