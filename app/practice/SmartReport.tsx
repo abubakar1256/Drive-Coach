@@ -23,7 +23,7 @@ const skills = {
   other:["Other","Overige","Agree on one exercise together.","Kies samen één oefening."]
 } as const;
 const feelings = {very_good:["Very good","Heel goed"],good:["Good","Goed"],okay:["Fair","Redelijk"],difficult:["Difficult","Moeilijk"],very_difficult:["Very difficult","Heel moeilijk"]};
-type Feedback={reflected:boolean;feeling:string|null;self:string[];instructor:string[];focus:string[];instructorNotes:string|null;checklistNotes:string|null;checklistSource:string|null};
+type Feedback={improved?:string[];reflected:boolean;feeling:string|null;self:string[];instructor:string[];focus:string[];instructorNotes:string|null;checklistNotes:string|null;checklistSource:string|null};
 export type SummaryData={id:string;startedAt:string;completed?:boolean;durationSec:number;completionPct:number;truncated?:boolean;
   gps:{usableSamples:number;distanceM:number;coveredSec?:number;coveragePct:number;deviationCount?:number;deviations?:string[]}|null;
   feedback?:Feedback};
@@ -62,6 +62,7 @@ export function SmartReport({report}:{report:SummaryData}) {
     <div className="smart-feedback">
       <strong>{nl?"Zelfreflectie":"Self-reflection"}</strong>
       <p>{[mood,labels(f?.self??[]),f?.checklistSource==="self"?f.checklistNotes:null].filter(Boolean).join(" · ") || (f?.reflected?(nl?"Geen aandachtspunten gemeld.":"No difficulties reported."):(nl?"Nog geen reflectie.":"No reflection saved yet."))}</p>
+      {!!f?.improved?.length&&<p>{nl?"Ging beter":"Went better"} · {labels(f.improved)}</p>}
       <strong>{nl?"Feedback van je begeleider":"Instructor feedback"}</strong>
       <p>{[labels(f?.instructor??[]),f?.instructorNotes,f?.checklistSource==="instructor_reported"?f.checklistNotes:null].filter(Boolean).join(" · ") || (nl?"Geen feedback opgeslagen.":"No feedback saved.")}</p>
     </div>

@@ -46,10 +46,10 @@ type Pool = { departure:Start; points:Passage[]; practiceSource?:string };
 export function routeEPool(centre:CentreSources):Pool|null {
   const official=reviewedPool(centre.slug,centre.departure,centre.officialPassagePoints);
   if (official && official.points.length>=2) return official;
-  // Short catalogues can use their own published road loops. Never substitute
+  // Any catalogue can fall back to its own reviewed road loops. Never substitute
   // unreviewed official coordinates or reuse a stale source-linked route.
   const routes=centre.routes;
-  if (!routes.length || routes.length>=4 || routes.some(r=>
+  if (!routes.length || routes.some(r=>
     r.centreId!==centre.id || r.status!=="PUBLISHED" || !r.reviewedBy || r.foundation!=null ||
     r.verificationStatus!=="ROAD_VALIDATED" || r.points.length<4 ||
     r.points.some(p=>!belgianCoordinate(p)) || loopClosureIssues(r.points.map(coordinate)).length
@@ -79,21 +79,39 @@ export function checkedPoolForDrive(centre:CentreSources,drive:ExtraDrive) {
 const distance = (a:GeoPoint,b:GeoPoint)=>metres(coordinate(a),coordinate(b));
 export const selectionKey=(points:Passage[])=>points.map(p=>p.sequence).join("-");
 // Compare the road travelled rather than the number of provider vertices.
-export function pathHash(line:Coordinate[]) {
+export function roadSamples(line:Coordinate[]) {
   const length=snapshotDistance(line);
-  if(!length) return digest(line);
-  const samples:string[]=[];
+  if(!length) return line;
+  const samples:Coordinate[]=[];
   let at=0;
   for(let i=1;i<line.length && samples.length<64;i++) {
     const a=line[i-1],b=line[i],segment=metres(a,b);
     if(!segment) continue;
     while(samples.length<64 && length*samples.length/64<=at+segment) {
       const t=(length*samples.length/64-at)/segment;
-      samples.push(a.map((n,j)=>(n+(b[j]-n)*t).toFixed(4)).join(","));
+      samples.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t]);
     }
     at+=segment;
   }
-  return digest(samples);
+  return samples;
+}
+
+export function pathHash(line:Coordinate[]) {
+  if(!snapshotDistance(line)) return digest(line);
+  return digest(roadSamples(line).map(point=>point.map(n=>n.toFixed(4)).join(",")));
+}
+
+// Compare ordered samples so harmless snapping and resampling do not create a new drive.
+export function similarRoad(a:Coordinate[],b:Coordinate[]) {
+  if(a.length!==64 || b.length!==64) return false;
+  let matches=0;
+  for(let i=0;i<a.length;i++) if(metres(a[i],b[i])<=60) matches++;
+  return matches>=58;
+}
+
+export function featureMatch(code:string,features:string[]) {
+  // The existing "lanes" feature denotes a Mapbox merge manoeuvre.
+  return features.includes(code==="merging"?"lanes":code);
 }
 
 // Learn which passage locations have led to the requested manoeuvres on previous
@@ -101,10 +119,13 @@ export function pathHash(line:Coordinate[]) {
 export function candidates(start:Start, pool:Passage[], templates:RouteAnchor[][], history:ExtraDrive[], focus:string[], random=Math.random) {
   const usable=pool.filter(p=>distance(p,start)>=80);
   const recent=new Set(history.slice(0,6).map(h=>h.selection));
-  const supported=focus.filter(c=>["junctions","roundabouts","lanes"].includes(c));
+  const supported=focus.filter(c=>["junctions","roundabouts","lanes","merging"].includes(c));
   const affinity=new Map(usable.map(p=>{
     const visits=history.filter(h=>h.passages.some(q=>q.id===p.id));
-    const hits=visits.filter(h=>supported.some(c=>h.observedFeatures.includes(c))).length;
+    const hits=visits.reduce((n,h)=>{
+      const rank=supported.findIndex(c=>featureMatch(c,h.observedFeatures));
+      return n+(rank<0?0:1/(rank+1));
+    },0);
     return [p.id,supported.length?(hits+1)/(visits.length+2):0];
   }));
   const options=new Map<string,Choice & {score:number}>();
@@ -114,7 +135,8 @@ export function candidates(start:Start, pool:Passage[], templates:RouteAnchor[][
     if (geometryIssues(anchors.map(coordinate)).length) return;
     if (passages.some((p,i)=>passages.slice(0,i).some(q=>distance(p,q)<80))) return;
     const km=snapshotDistance(anchors.map(coordinate))/1000;
-    const score=random()*2 + passages.reduce((n,p)=>n+affinity.get(p.id)!,0)/passages.length*3 - Math.abs(km-12)*.18;
+    const repeats=passages.filter(p=>history[0]?.passages.some(q=>q.id===p.id)).length;
+    const score=random()*2 - repeats*.8 + passages.reduce((n,p)=>n+affinity.get(p.id)!,0)/passages.length*3 - Math.abs(km-12)*.18;
     if ((options.get(key)?.score??-Infinity)<score) options.set(key,{passages,anchors,score});
   }
   // Sample two or three stops, so every selected passage fits a mobile Maps link.
@@ -165,5 +187,6 @@ export function candidates(start:Start, pool:Passage[], templates:RouteAnchor[][
 }
 
 export function matchScore(drive:ExtraDrive,focus:string[]) {
-  return focus.reduce((score,code,index)=>score+(drive.observedFeatures.includes(code)?focus.length-index:0),0);
+  // Prioritise the highest ranked measurable skill over several weaker matches.
+  return focus.reduce((score,code,index)=>score+(featureMatch(code,drive.observedFeatures)?2**(focus.length-index):0),0);
 }

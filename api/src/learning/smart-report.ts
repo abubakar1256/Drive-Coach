@@ -70,6 +70,7 @@ export function feedbackSummary(value:unknown, review?:DriveReview|null) {
   const shared=[...self].filter(code=>instructor.has(code));
   const focus=[...new Set([...shared,...instructor,...self])].filter(c=>c!=="other").slice(0,2);
   return {reflected:!!data, feeling:typeof data?.overallFeeling==="string"?data.overallFeeling:null,
+    improved:[...categories(data?.improvedCategories)].filter(c=>!self.has(c)&&!instructor.has(c)),
     self:[...self],instructor:[...instructor],focus,
     instructorNotes:data?.instructorFeedback===true && typeof data.instructorNotes==="string"?data.instructorNotes.slice(0,2000):null,
     checklistNotes:review?.notes??null, checklistSource:review?.source??null};

@@ -19,7 +19,7 @@ import { CreateTrackPointDto } from "./dto/track.dto";
 import { plainToInstance } from "class-transformer";
 import { validateSync } from "class-validator";
 import type { Prisma } from "@prisma/client";
-import { fixedRoutes, checkedPoolForDrive, type ExtraDrive } from "./route-e-policy";
+import { featureMatch, fixedRoutes, checkedPoolForDrive, type ExtraDrive } from "./route-e-policy";
 
 const MAX_REQUESTS = 8;
 const COOLDOWN_MS = 5 * 60_000;
@@ -189,7 +189,7 @@ export class PersonalizedPracticeService {
         snapshot:{...visible,passages:practiceSource ? [] : passages.map(({sequence,junction,longitude,latitude})=>({
           sequence,junction,pointIndex:visible.points.findIndex(([x,y])=>x===longitude && y===latitude)
         }))},focusCodes:row.focusCodes,
-        matchedFocus:row.focusCodes.filter(c=>snapshot.observedFeatures.includes(c)),unknownFocus:row.focusCodes.filter(c=>!snapshot.observedFeatures.includes(c)),sessions,
+        matchedFocus:row.focusCodes.filter(c=>featureMatch(c,snapshot.observedFeatures)),unknownFocus:row.focusCodes.filter(c=>!featureMatch(c,snapshot.observedFeatures)),sessions,
         label:practiceSource ? "Route E · Personalized road practice" : "Route E · Personal practice with reviewed passage points",
         evidence:practiceSource ? "Based on published practice routes. The meeting point may differ from the exam entrance." : "Mapbox reports manoeuvres. These points are not a guaranteed exam itinerary or places to stop.",attribution:"Road routing © Mapbox."};
     }
@@ -299,8 +299,13 @@ export class PersonalizedPracticeService {
   async reflect(userId:string,id:string,data:HometownReflectionDto) {
     const dto=input(HometownReflectionDto,data);if(dto.ownerId!==userId)throw new ConflictException("Account changed");
     const s=await this.prisma.hometownSession.findFirst({where:{id,userId,completedAt:{not:null}}});if(!s)throw new NotFoundException("Ended private session not found");
+    const improvedCategories=dto.improvedCategories??[];
+    if(improvedCategories.length && (s.completionKind!=="COMPLETED" ||
+      improvedCategories.some(code=>dto.difficultyCategories.includes(code)||dto.instructorCategories.includes(code)))) {
+      throw new BadRequestException("Select improvements only for a completed drive and separate them from difficulties.");
+    }
     const reflectedAt=new Date();
-    await this.prisma.hometownSession.update({where:{id},data:{reflectedAt,reflection:asJson({difficultyCategories:dto.difficultyCategories,instructorCategories:dto.instructorCategories,instructorFeedback:dto.instructorCategories.length>0 || !!dto.instructorNotes?.trim(),
+    await this.prisma.hometownSession.update({where:{id},data:{reflectedAt,reflection:asJson({improvedCategories,difficultyCategories:dto.difficultyCategories,instructorCategories:dto.instructorCategories,instructorFeedback:dto.instructorCategories.length>0 || !!dto.instructorNotes?.trim(),
       overallFeeling:dto.overallFeeling??null,instructorNotes:dto.instructorNotes?.trim()||null,savedAt:reflectedAt.toISOString()})}});
     return {saved:true};
   }

@@ -23,7 +23,7 @@ test('Route E uses only verified nonduplicate references for the requested centr
  assert.equal(reviewedPool('alken',start,rows).points.length,26);
 });
 
-test('Short catalogues unlock E only after all fixed drives and generate from current road loops',async()=>{
+test('Short catalogues and four-route centres unlock E only after all fixed drives and generate from current road loops',async()=>{
  const {RouteEService}=require('../dist/src/learning/route-e.service');
  const {coverageFingerprint}=require('../dist/src/learning/personalization-policy');
  const {snapshotDistance}=require('../dist/src/learning/practice-progress');
@@ -34,7 +34,7 @@ test('Short catalogues unlock E only after all fixed drives and generate from cu
  const db={
    examCentre:{findFirst:async({include})=>{assert.equal(include.routes.take,4);return centre;}},
    practiceSession:{findFirst:async({where})=>sessions.find(s=>s.routeId===where.routeId)??null},
-   hometownSession:{findFirst:async()=>null},
+   hometownSession:{findMany:async()=>[]},
    hometownRoute:{findMany:async()=>[],create:async({data})=>{saved=data;return {id:'private-e'};}},
    preparationGeneration:{findUnique:async()=>null,update:async()=>{},updateMany:async()=>{}},
    preparationProfile:{findUnique:async()=>null},auditLog:{create:async()=>{}},
@@ -49,7 +49,7 @@ test('Short catalogues unlock E only after all fixed drives and generate from cu
  const status=()=>service.status('u',centre.slug);
  const generate=series=>service.generate('u',centre.slug,{ownerId:'u',series,requestKey:crypto.randomUUID(),parked:true,consent:true});
  assert.equal((await status()).reviewed,false);
- for(let i=0;i<3;i++){
+ for(let i=0;i<4;i++){
    const id='route'+i;
    const route={id,centreId:centre.id,status:'PUBLISHED',slug:id,version:1,verificationStatus:'ROAD_VALIDATED',reviewedBy:'reviewer',
      points:[[3.7,51],[3.74,51],[3.74,51.03],[3.7,51.03],[3.7,51]].map(([longitude,latitude],j)=>({
@@ -92,7 +92,7 @@ test('Route E requires one owned completed reflection per current A–D route in
   examCentre:{findFirst:async()=>({id:'test',slug:'alken',routes,departure:start,officialPassagePoints:points()})},
   practiceSession:{findFirst:async({where:w})=>sessions.find(s=>s.userId===w.userId&&s.routeId===w.routeId&&s.completionKind===w.completionKind&&s.completedAt&&
     s.routeSnapshot.routeFingerprint===w.routeSnapshot.equals&&(!w.reflection||s.reflection?.userId===w.reflection.is.userId))??null},
-  hometownRoute:{findMany:async()=>[]},hometownSession:{findFirst:async()=>null}
+  hometownRoute:{findMany:async()=>[]},hometownSession:{findMany:async()=>[]}
  };
  const service=new RouteEService(db,{centreAccess:async()=>({premium:true})},{},{routingConfigured:()=>true,routingWait:async()=>null});
  const status=()=>service.status('u','alken');
@@ -166,4 +166,31 @@ test('resampling an unchanged road does not make a new Route E',()=>{
  const loop=[[5,50],[5.02,50],[5.02,50.02],[5,50]];
  assert.equal(pathHash(loop),pathHash([loop[0],[5.01,50],...loop.slice(1)]));
  assert.notEqual(pathHash(loop),pathHash([...loop].reverse()));
+ const {similarRoad,roadSamples,featureMatch}=require('../dist/src/learning/route-e-policy');
+ const smallShift=loop.map(([x,y])=>[x+.00012,y]);
+ assert.equal(similarRoad(roadSamples(loop),roadSamples(smallShift)),true);
+ assert.equal(similarRoad(roadSamples(loop),roadSamples([...loop].reverse())),false);
+ assert.equal(featureMatch('merging',['lanes']),true);
+ assert.ok(matchScore({observedFeatures:['merging','lanes']},['merging','junctions','roundabouts'])>
+   matchScore({observedFeatures:['roundabouts','junctions']},['merging','junctions','roundabouts']));
+});
+
+test('Adaptive goals use explicit improvement, instructor overlap and recurrence, not silence',()=>{
+ const {routeEProgress}=require('../dist/src/learning/route-e-progress');
+ const fixed=[{skills:['speed','lanes'],instructor:[]},{skills:['speed'],instructor:[]}];
+ const review=(needs=[],better=[],completed=true)=>({startedAt:new Date(),completionKind:completed?'COMPLETED':'ENDED',
+   reflection:{difficultyCategories:needs,improvedCategories:better,instructorCategories:needs,instructorFeedback:true}});
+ const recent=[review([],['speed']),review([],['speed'],false),review(['lanes']),review()];
+ const result=routeEProgress(fixed,recent);
+ assert.equal(result.suggested[0],'lanes');
+ assert.equal(result.skills[0].repeated,1);
+ assert.equal(result.skills[0].supported,1);
+ assert.equal(result.skills[1].better,1);
+ assert.equal(result.skills[1].improved,false);
+ recent.unshift(review([],['speed']));
+ assert.deepEqual(routeEProgress(fixed,recent).suggested,['lanes']);
+ recent.unshift(review(['speed']));
+ assert.equal(routeEProgress(fixed,recent).suggested[0],'speed');
+ assert.equal(routeEProgress(fixed,recent).skills[0].better,0);
+ assert.equal(routeEProgress(fixed,Array(16).fill(review())).history.length,12);
 });

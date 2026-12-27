@@ -18,3 +18,27 @@
 .series-wait small {margin:4px 0 0}
 .route-e [role=alert] {color:#9d301a}
 @media(max-width:720px){.series-steps {grid-template-columns:repeat(2,minmax(0,1fr))}.series-focus button {font-size:.9rem}.route-e .button {width:100%}}
+
+.series-progress {
+  --line: #d2e5dc;
+  padding: clamp(16px,3vw,24px);
+  margin-block: 18px;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: linear-gradient(125deg,#edf8f1,#fafdfb);
+  color: #10352e;
+  font-variant-numeric: tabular-nums;
+}
+.series-progress > small:first-child {margin:0 0 4px; color:#11684f; font-size:.76rem; font-weight:700; letter-spacing:.06em; text-transform:uppercase}
+.series-progress > strong {font-size:1.4rem; line-height:1.3}
+.series-progress > p {margin:4px 0 12px}
+.series-progress summary {display:flex; align-items:center; justify-content:space-between; gap:10px; padding-top:14px; border-top:1px solid var(--line); color:#10694e; font-weight:700; list-style:none; cursor:pointer}
+.series-progress summary::after {content:"+"; font-size:1.25rem}
+.series-progress details[open] summary::after {content:"-"}
+.series-skill {display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; justify-content:space-between; padding:12px 0; border-bottom:1px solid var(--line)}
+.series-progress .series-skill small,.series-progress li small {margin:2px 0}
+.series-skill span {border-radius:20px; font-size:.78rem; font-weight:700; padding:5px 10px; background:#fff1dc; color:#804100}
+.series-skill [data-better="true"] {background:#d4f1e4; color:#115e43}
+.series-progress ol {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr)); list-style:none; margin:16px 0; gap:10px; padding:0}
+.series-progress li {background:white; border:1px solid var(--line); padding:12px; border-radius:12px; overflow-wrap:anywhere}
+.series-progress details > small:last-child {margin-bottom:0}
