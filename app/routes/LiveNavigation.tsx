@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { authFetch } from "../../lib/clientSession";
-import { atPracticeStart, createNavigator, matchesRoad, type Direction, type Fix, type Guidance } from "../../lib/live-navigation";
+import { atPracticeStart, createNavigator, matchesRoad, NoStartRouteError, type Direction, type Fix, type Guidance } from "../../lib/live-navigation";
 import { useCurrentLocale } from "../../lib/useLocale";
 import "./live-navigation.css";
 
@@ -168,6 +168,7 @@ export function useLiveNavigation(road: Coordinate[] | undefined, privateDrive =
           body:JSON.stringify({ destination,longitude,latitude,accuracyM:sample.accuracy,heading:sample.heading ?? undefined,
             recordedAt:new Date(sample.timestamp).toISOString() }),
         });
+        if (destination === "start" && response.status === 422) throw new NoStartRouteError();
         if (!response.ok) throw Error("No return directions");
         return response.json();
       },()=>{if (!abort.signal.aborted) refresh(n=>n+1);}));
@@ -278,11 +279,13 @@ export function useLiveNavigation(road: Coordinate[] | undefined, privateDrive =
         <strong>{error ? unavailable : direction?.instruction ?? waiting}</strong></div>
     </div>
     {direction?.state === "start" && !direction.toStart && !error && <div className="guidance-start">
-      <button type="button" onClick={navigateToStart} disabled={!!direction.retryIn}>
+      <button type="button" onClick={navigateToStart}>
         {nl ? "Navigeer naar het startpunt" : "Navigate to Start Point"}
-        {direction.retryIn ? ` (${direction.retryIn}s)` : <span aria-hidden="true"> →</span>}
+        <span aria-hidden="true"> →</span>
       </button>
-      <small role="status">{direction.startError
+      <small role="status">{direction.noStartRoute
+        ? (nl ? "Mapbox kan vanaf je huidige locatie geen rijroute naar het startpunt berekenen." : "Mapbox can't find a driving route from your current location to the start point.")
+        : direction.startError
         ? (nl ? "Geen route gevonden. Probeer het later opnieuw of gebruik Google Maps of Waze." : "Directions unavailable. Try again later or use Google Maps or Waze.")
         : (nl ? "Je oefenrit begint automatisch bij het startpunt." : "Practice starts automatically at the meeting point.")}</small>
       {direction.startError && startLinks && <div className="guidance-start-links">

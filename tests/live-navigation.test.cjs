@@ -22,7 +22,7 @@ const {checkedPrivateSnapshot} = require("../api/dist/src/learning/personalizati
 const {snapshotDistance} = require("../api/dist/src/learning/practice-progress");
 const {instructorPlan} = require("../api/dist/src/learning/voice-instructor");
 const {coverageFingerprint} = require("../api/dist/src/learning/personalization-policy");
-const {createNavigator,matchesRoad,atPracticeStart} = load("lib/live-navigation.ts");
+const {createNavigator,matchesRoad,atPracticeStart,NoStartRouteError} = load("lib/live-navigation.ts");
 const geometry = [[5,50],[5,50.005],[5.008,50.005],[5.008,50],[5,50]];
 const points = geometry.map(([longitude,latitude])=>({latitude,longitude}));
 const steps = geometry.map((location,i)=>({
@@ -263,6 +263,51 @@ test("continuous guidance: browser voice speaks once per cue, supports mute and 
   assert.ok(!ui.panel.props.children.some(c=>c?.props?.className==="guidance-start"));
   ui.changeSession(null);
   render();
+});
+
+test("long directions to start defer to Mapbox, permit immediate retry and preserve the routing budget",async t=>{
+  const {rejoinDrive}=require("../api/dist/src/learning/rejoin");
+  const old=process.env.MAPBOX_DIRECTIONS_TOKEN;
+  process.env.MAPBOX_DIRECTIONS_TOKEN="test-only";
+  t.after(()=>{if(old===undefined)delete process.env.MAPBOX_DIRECTIONS_TOKEN;else process.env.MAPBOX_DIRECTIONS_TOKEN=old});
+  const service=new PersonalizedPracticeService({$transaction:fn=>fn({})});
+  service.routingConfigured=()=>true;
+  let reserved=0;
+  service.reserveRequests=async(_tx,_now,count)=>{reserved+=count};
+  const reserve=()=>service.reserveRejoin("owner","start");
+  const snap={geometry,points:geometry,distanceM:driving.distanceM};
+  const origin=[5,44], line=Array.from({length:36001},(_,i)=>[5,44+i/6000]);
+  const steps=[origin,geometry[0]].map((location,i)=>({maneuver:{location,
+    type:i?"arrive":"depart",instruction:i?"Arrive":"Head north"}}));
+  let requests=0;
+  t.mock.method(global,"fetch",async url=>{
+    requests++;
+    if(requests===1) return {ok:true,json:async()=>({code:"NoRoute"})};
+    assert.ok(new URL(url).pathname.endsWith("5,44;5,50"));
+    return {ok:true,json:async()=>({code:"Ok",routes:[{duration:28800,geometry:{coordinates:line},legs:[{steps}]}]})};
+  });
+  const now=Date.now();
+  const nav=createNavigator(plan,async({coordinate:[longitude,latitude]},_signal,destination)=>{
+    try {
+      return await rejoinDrive(snap,0,0,{longitude,latitude,destination,accuracyM:5,recordedAt:new Date(now).toISOString()},"en",reserve);
+    } catch(error) {
+      if(error.getStatus?.()===422) throw new NoStartRouteError();
+      throw error;
+    }
+  });
+  const fix={coordinate:[74.1,32.5],timestamp:now,accuracy:5,heading:null};
+  nav.navigateToStart(fix,now);
+  await new Promise(r=>setImmediate(r));
+  assert.equal(nav.update(fix,now).noStartRoute,true);
+  const closer={...fix,coordinate:origin,timestamp:now+1000};
+  nav.navigateToStart(closer,now+1000);
+  await new Promise(r=>setImmediate(r));
+  const view=nav.update(closer,now+1000);
+  assert.equal(view.toStart,true);
+  assert.ok(view.remainingM>500000);
+  assert.ok(Math.abs(view.remainingSec-28800)<0.001);
+  assert.equal(requests,2);
+  assert.equal(reserved,2);
 });
 
 test("directions to start require a tap and switch to practice once at the meeting point",async t=>{

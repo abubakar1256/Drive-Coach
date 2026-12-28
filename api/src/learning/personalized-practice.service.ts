@@ -105,8 +105,11 @@ export class PersonalizedPracticeService {
       await tx.preparationRoutingBudget.update({where:{bucket},data:{reserved:{increment:count}}});
     }
   }
-  async reserveRejoin(userId: string) {
+  async reserveRejoin(userId: string, destination: RejoinDto["destination"] = "rejoin") {
     if (!this.routingConfigured()) throw new ServiceUnavailableException("Routing allowance not configured");
+    if (destination === "start") {
+      return this.prisma.$transaction(tx => this.reserveRequests(tx,new Date(),1));
+    }
     // Share the approved Directions budget with generation. One cooldown
     // per driver across sessions and API replicas. No GPS data in the key.
     const bucket = "rejoin:"+createHash("sha256").update(userId).digest("hex");
@@ -242,7 +245,7 @@ export class PersonalizedPracticeService {
     const session = await this.prisma.hometownSession.findFirst({where:{id,userId,completedAt:null}});
     if (!session) throw new NotFoundException("Active private practice required");
     const { snapshot } = await this.getRoute(userId,session.routeId);
-    return rejoinDrive(snapshot,session.progressM,session.visitedPoints,fix,language,()=>this.reserveRejoin(userId));
+    return rejoinDrive(snapshot,session.progressM,session.visitedPoints,fix,language,()=>this.reserveRejoin(userId,fix.destination));
   }
   async track(userId:string,id:string,data:CreateTrackPointDto) {
     const dto=input(CreateTrackPointDto,data);

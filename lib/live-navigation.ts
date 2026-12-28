@@ -36,7 +36,7 @@ export type Direction = {
   rerouting?: boolean;
   toStart?: boolean;
   startError?: boolean;
-  retryIn?: number;
+  noStartRoute?: boolean;
 };
 const scale = Math.PI / 180 * 6371000;
 function vector(a: Coordinate, b: Coordinate) {
@@ -171,6 +171,7 @@ function createTracker({ geometry, navigation, progressM, durationSec }: Guidanc
 }
 
 export type RejoinPlan = Guidance & { rejoinM: number; destination?: "start" };
+export class NoStartRouteError extends Error {}
 export type RejoinRequest = (fix: Fix, signal: AbortSignal, destination: "start" | "rejoin") => Promise<RejoinPlan>;
 
 // Coach prompts are opportunistic. Skip a missed window rather than queue
@@ -224,7 +225,7 @@ export function createNavigator(plan: Guidance, request?: RejoinRequest, onRoute
   let pending: AbortController | undefined;
   let failed = false, offSince = 0, lastSample = 0, observations = 0, retryAfter = 0;
   let started = Boolean(plan.started || plan.progressM > 0);
-  let toStart = false, prompted = false;
+  let toStart = false, prompted = false, noStartRoute = false;
 
   function resetAttempt() {
     if (pending && !connector) toStart = false;
@@ -238,8 +239,8 @@ export function createNavigator(plan: Guidance, request?: RejoinRequest, onRoute
     resetAttempt();
     return original.weak();
   }
-  function startRequest(fix: Fix, now: number) {
-    if (!request || pending || now < retryAfter) return;
+  function startRequest(fix: Fix, now: number, manual = false) {
+    if (!request || pending || (!manual && now < retryAfter)) return;
     const controller = new AbortController();
     pending = controller;
     retryAfter = now + 46000;
@@ -257,9 +258,10 @@ export function createNavigator(plan: Guidance, request?: RejoinRequest, onRoute
       }
       connector = {tracker:createTracker(result,true,toStart),line:result.geometry,offset:result.rejoinM};
       observations = offSince = 0;
-    }).catch(() => {
+    }).catch(error => {
       if (controller.signal.aborted) return;
       failed = true;
+      noStartRoute = error instanceof NoStartRouteError;
       if (toStart) { toStart = false; connector = undefined; }
     }).finally(() => {
       if (pending === controller) { pending = undefined; onRouteReady?.(); }
@@ -267,11 +269,11 @@ export function createNavigator(plan: Guidance, request?: RejoinRequest, onRoute
   }
 
   function navigateToStart(fix: Fix, now = Date.now()) {
-    if (started || !request || pending || now < retryAfter || !Number.isFinite(fix.accuracy) || fix.accuracy > 25 ||
+    if (started || !request || pending || toStart || !Number.isFinite(fix.accuracy) || fix.accuracy > 25 ||
         fix.accuracy < 0 || !Number.isFinite(fix.timestamp) || !fix.coordinate.every(Number.isFinite) ||
         now-fix.timestamp > 8000 || fix.timestamp > now+2000 || atPracticeStart(plan.geometry[0],fix,now)) return;
     toStart = true;
-    startRequest(fix,now);
+    startRequest(fix,now,true);
   }
 
   function observeDeviation(fix: Fix, now: number) {
@@ -302,7 +304,7 @@ export function createNavigator(plan: Guidance, request?: RejoinRequest, onRoute
       const instruction = nl ? "Ga eerst naar het startpunt." : "Go to the start point first.";
       const speech = prompted ? undefined : instruction;
       prompted = true;
-      return {state:"start",instruction,speech,startError:failed,retryIn:Math.max(0,Math.ceil((retryAfter-now)/1000))};
+      return {state:"start",instruction,speech,startError:failed,noStartRoute:failed && noStartRoute};
     }
     if (connector) {
       const step = connector.tracker.update(fix,now);

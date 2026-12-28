@@ -239,7 +239,7 @@ export class LearningService {
     if (!session?.routeSnapshot || !this.personalized) throw new NotFoundException("Active practice required");
     await this.routeAccess.requireAccess(userId,session.routeId);
     return rejoinDrive(session.routeSnapshot as unknown as PracticeSnapshot,session.progressM,session.visitedPoints,
-      fix,language,()=>this.personalized!.reserveRejoin(userId));
+      fix,language,()=>this.personalized!.reserveRejoin(userId,fix.destination));
   }
 
   async startSession(userId: string, dto: CreatePracticeSessionDto) {
